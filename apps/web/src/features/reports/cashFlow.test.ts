@@ -93,4 +93,23 @@ describe('rendiconto finanziario', () => {
     expect(statement.unclassified).toBe(10)
     expect(statement.openingCash + statement.netChange).toBe(statement.closingCash)
   })
+
+  it('include il portafoglio nella liquidità di apertura e chiusura', () => {
+    const walletOpening: LedgerTransaction = {
+      id: 'wallet-opening',
+      data: '2025-01-01',
+      totale: 200,
+      movimenti: [
+        { conto: 'Portafoglio', descrizione: '', gestione: '', dare: 200, avere: 0 },
+        { conto: 'Capitale sociale', descrizione: '', gestione: '', dare: 0, avere: 200 },
+      ],
+    }
+    const previous = buildAccountingReportsForYear([walletOpening], 2025)
+    const current = buildAccountingReportsForYear([walletOpening], 2026)
+    const statement = buildCashFlowStatement(current, previous)
+
+    expect(statement.openingCash).toBe(200)
+    expect(statement.closingCash).toBe(200)
+    expect(statement.netChange).toBe(0)
+  })
 })

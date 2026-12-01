@@ -7,6 +7,7 @@ function parseTransactions_(rows) {
   let runningDare = 0;
   let runningAvere = 0;
   let counter = 1;
+  const transactionIds = new Set();
   const header = rows.length ? rows[0].map(value => String(value || '').trim()) : [];
   const hasHeader = header[0] && header[0].toLowerCase() === 'data';
   const documentTypeColumn = hasHeader ? header.indexOf('Documento_Tipo') : 7;
@@ -39,8 +40,16 @@ function parseTransactions_(rows) {
     runningDare += dare;
     runningAvere += avere;
     if (Math.abs(runningDare - runningAvere) < 0.01 && runningDare > 0) {
+      let id = transactionId || `TX-${date}-${String(counter).padStart(3, '0')}`;
+      if (transactionIds.has(id)) {
+        id = `TX-${date}-${String(counter).padStart(3, '0')}`;
+        while (transactionIds.has(id)) {
+          id += '-1';
+        }
+      }
+      transactionIds.add(id);
       transactions.push({
-        id: transactionId || `TX-${date}-${String(counter).padStart(3, '0')}`,
+        id: id,
         data: date,
         totale: Number(runningDare.toFixed(2)),
         movimenti: entries,

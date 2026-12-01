@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { Link } from 'react-router-dom'
-import { buildAccountingReportsForYear, buildMonthlyIncomeSeries } from '../../domain/accounting'
+import { buildAccountingReportsForYear, buildMonthlyIncomeSeries, calculateCashBalance } from '../../domain/accounting'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
 
@@ -67,7 +67,7 @@ export function DashboardPage() {
       {error && <p className="mb-5 border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{error}</p>}
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Accedi a GAS dalla barra superiore per caricare i dati dell’esercizio.</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Liquidità" value={reports.liquidita.at(-1)?.saldo ?? 0} note="Saldo progressivo dei conti di cassa e banca" />
+        <Metric label="Liquidità" value={calculateCashBalance(reports)} note="Saldo progressivo dei conti di cassa e banca" />
         <Metric label="Attività" value={reports.statoPatrimoniale.totaleAttivita} note="Saldi patrimoniali in Dare" />
         <Metric label="Ricavi" value={reports.contoEconomico.ricavi} note="Conti economici con gestione valorizzata" />
         <Metric label="Risultato" value={reports.contoEconomico.utile} note="Ricavi meno costi dell’esercizio" />

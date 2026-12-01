@@ -158,11 +158,18 @@ export function buildInvoiceAccountingPosting(invoice: IssuedInvoice): LedgerMov
 
 const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const fromCents = (amount: number) => Number((amount / 100).toFixed(2))
-const CASH_ACCOUNT = /(cassa|banca|liquidit|conto corrente|cash)/i
+const CASH_ACCOUNT = /(cassa|banca|liquidit|conto corrente|cash|portafoglio|denaro|chiave.*(macc|coffee)|macc.*coffee)/i
 const EQUITY_ACCOUNT = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile|perdita|risultato d['’]esercizio|titolare/i
 
 export function isCashAccount(accountName: string) {
   return CASH_ACCOUNT.test(accountName)
+}
+
+export function calculateCashBalance(report: Pick<AccountingReports, 'saldi'>) {
+  const balanceCents = report.saldi
+    .filter(({ conto }) => isCashAccount(conto))
+    .reduce((total, account) => total + toCents(account.saldo), 0)
+  return fromCents(balanceCents)
 }
 
 export function isEquityAccount(accountName: string) {

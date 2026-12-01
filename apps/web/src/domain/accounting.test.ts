@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAccountingReports, buildAccountingReportsForYear, buildMonthlyIncomeSeries, validateTransaction, type LedgerTransaction } from './accounting'
+import { buildAccountingReports, buildAccountingReportsForYear, buildMonthlyIncomeSeries, calculateCashBalance, validateTransaction, type LedgerTransaction } from './accounting'
 
 const transactions: LedgerTransaction[] = [
   {
@@ -124,6 +124,35 @@ describe('motore contabile', () => {
     ])
     expect(reports.statoPatrimoniale.totaleAttivita).toBe(70)
     expect(reports.statoPatrimoniale.totalePassivita).toBe(70)
+  })
+
+  it('mantiene la liquidità di apertura anche quando l’esercizio non ha movimenti', () => {
+    const reports = buildAccountingReportsForYear([{
+      id: 'opening-cash',
+      data: '2025-01-01',
+      totale: 1000,
+      movimenti: [
+        { conto: 'Banca', descrizione: '', gestione: '', dare: 1000, avere: 0 },
+        { conto: 'Capitale sociale', descrizione: '', gestione: '', dare: 0, avere: 1000 },
+      ],
+    }], 2026)
+
+    expect(reports.liquidita).toEqual([])
+    expect(calculateCashBalance(reports)).toBe(1000)
+  })
+
+  it('include il portafoglio nel saldo di liquidità', () => {
+    const reports = buildAccountingReports([{
+      id: 'wallet',
+      data: '2026-01-01',
+      totale: 50,
+      movimenti: [
+        { conto: 'Portafoglio', descrizione: '', gestione: '', dare: 50, avere: 0 },
+        { conto: 'Capitale sociale', descrizione: '', gestione: '', dare: 0, avere: 50 },
+      ],
+    }])
+
+    expect(calculateCashBalance(reports)).toBe(50)
   })
 
   it('chiude il risultato dell’anno precedente quando viene trasferito a riserva', () => {

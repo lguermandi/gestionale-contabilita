@@ -1,4 +1,4 @@
-import type { AccountingReports } from '../../domain/accounting'
+import { isCashAccount, type AccountingReports } from '../../domain/accounting'
 
 export interface CashFlowSection {
   code: string
@@ -20,7 +20,6 @@ export interface CashFlowStatement {
 const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const fromCents = (amount: number) => Number((amount / 100).toFixed(2))
 const normalize = (value: string) => value.toLocaleLowerCase('it').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-const isCashAccount = (name: string) => /(cassa|banca|liquidit|conto corrente|cash)/.test(normalize(name))
 const isFinancingDebt = (name: string) => /debit.*(banc|finanzi|mutu|prestiti|lungo termine|l\/t|oltre)|mutu|finanziament|prestiti|obbligazion|debiti finanziar|carta/.test(normalize(name))
 const isLongTermDebt = (name: string) => /debit.*(lungo termine|l\/t|oltre)|mutu|finanziament|prestiti|obbligazion/.test(normalize(name))
 const isShortTermBankDebt = (name: string) => /debit.*banc/.test(normalize(name)) && !isLongTermDebt(name)

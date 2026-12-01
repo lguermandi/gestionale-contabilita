@@ -155,6 +155,20 @@ describe('motore contabile', () => {
     expect(calculateCashBalance(reports)).toBe(50)
   })
 
+  it('esclude i conti di beni che contengono riferimenti a macchine per il caffè', () => {
+    const reports = buildAccountingReports([{
+      id: 'equipment',
+      data: '2026-01-01',
+      totale: 125,
+      movimenti: [
+        { conto: 'Chiave macc. coffee cApp', descrizione: '', gestione: '', dare: 125, avere: 0 },
+        { conto: 'Capitale sociale', descrizione: '', gestione: '', dare: 0, avere: 125 },
+      ],
+    }])
+
+    expect(calculateCashBalance(reports)).toBe(0)
+  })
+
   it('chiude il risultato dell’anno precedente quando viene trasferito a riserva', () => {
     const reports = buildAccountingReportsForYear([
       {

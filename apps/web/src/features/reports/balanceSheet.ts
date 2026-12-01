@@ -1,3 +1,5 @@
+import { isCashAccount } from '../../domain/accounting'
+
 export type BalanceAccountRow = { conto: string; corrente: number; precedente: number }
 export type BalanceSubsection = { code: string; title: string; rows: BalanceAccountRow[] }
 export type BalanceSection = { code: string; title: string; subsections: BalanceSubsection[] }
@@ -111,7 +113,7 @@ function classifyAccount(conto: string, saldo: number): { side: 'activity' | 'li
   if (/azion|etf|fondi|titoli|obbligaz|partecipaz|immobilizzazioni finanziarie/.test(name)) {
     return activity(0, 1)
   }
-  if (/banca|banche|cassa|liquidit|conto corrente|portafoglio|denaro|chiave.*(macc|coffee)|macc.*coffee/.test(name)) {
+  if (isCashAccount(conto)) {
     return activity(1, 1)
   }
   if (/immobil|terren|fabbric|impiant|macchin|attrezz|autovett|automez|arred|brevet|marchi|software|altri beni|chiave/.test(name)) {

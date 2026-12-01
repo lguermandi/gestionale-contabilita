@@ -54,7 +54,9 @@ describe('classificazione dello stato patrimoniale', () => {
     expect(findAccount(report.activity, 'ETF')).toMatchObject({ corrente: -195 })
     expect(report.activity[1].subsections[0].rows[0].conto).toBe('Crediti v/altri')
     expect(report.activity[1].subsections[1].rows[0].conto).toBe('Banca Intesa')
-    expect(findAccount(report.activity, 'Chiave macc. coffee cApp')).toBeDefined()
+    expect(report.activity[0].subsections[0].rows).toContainEqual(
+      expect.objectContaining({ conto: 'Chiave macc. coffee cApp' }),
+    )
     expect(findAccount(report.activity, 'Portafoglio')).toBeDefined()
     expect(findAccount(report.activity, 'Denaro in cassa Rastignano')).toBeDefined()
     expect(findAccount(report.liability, 'Carta YOU')).toMatchObject({ corrente: 820.72 })

@@ -145,7 +145,12 @@ export function PayrollPage({ year }: { year: number }) {
     const item = workers.find((entry) => entry.id === payslip.workerId)
     if (!item) return
     const record = attendance.find((entry) => entry.workerId === payslip.workerId)
-    downloadPayslipPdf(payslip, item, company, record ?? {})
+    try {
+      await downloadPayslipPdf(payslip, item, company, record ?? {})
+      setError('')
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'Creazione del PDF cedolino non riuscita.')
+    }
   }
 
   async function savePdf(payslip: PayslipRecord) {
@@ -154,7 +159,7 @@ export function PayrollPage({ year }: { year: number }) {
     if (!item) return
     try {
       const record = attendance.find((entry) => entry.workerId === payslip.workerId)
-      const base64 = payslipPdfToBase64(payslip, item, company, record ?? {})
+      const base64 = await payslipPdfToBase64(payslip, item, company, record ?? {})
       const result = await savePayslipPdf(token, { ...payslip, nome: item.nome, cognome: item.cognome }, base64, activeSpreadsheetId)
       setPayslips((current) => current.map((entry) => entry.id === payslip.id
         ? { ...entry, status: 'Emesso', driveFileId: result.fileId, driveFileUrl: result.fileUrl }
@@ -200,7 +205,7 @@ export function PayrollPage({ year }: { year: number }) {
     }
     try {
       const record = attendance.find((entry) => entry.workerId === payslip.workerId)
-      const base64 = payslipPdfToBase64(payslip, item, company, record ?? {})
+      const base64 = await payslipPdfToBase64(payslip, item, company, record ?? {})
       await sendPayslipEmail(token, { ...payslip, nome: item.nome, cognome: item.cognome, email: item.email }, base64, activeSpreadsheetId)
       setMessage('Cedolino inviato via email.')
     } catch (emailError) {

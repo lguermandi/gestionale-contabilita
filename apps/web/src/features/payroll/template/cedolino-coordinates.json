@@ -1,0 +1,727 @@
+{
+  "meta": {
+    "templateFile": "cedolino-template.pdf",
+    "pageWidth": 595.28,
+    "pageHeight": 841.89,
+    "origin": "bottom-left",
+    "units": "pt",
+    "fonts": {
+      "regular": "Helvetica",
+      "bold": "Helvetica-Bold"
+    },
+    "notes": "Coordinate compatibili 1:1 con pdf-lib (origine in basso a sinistra, unita in punti PDF)."
+  },
+  "fields": {
+    "azienda.codice": {
+      "x": 25,
+      "y": 801.5,
+      "maxWidth": 54,
+      "fontSize": 7.5,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.ragioneSociale": {
+      "x": 85,
+      "y": 801.5,
+      "maxWidth": 329,
+      "fontSize": 8.0,
+      "align": "left",
+      "bold": true
+    },
+    "azienda.indirizzoRiga1": {
+      "x": 25,
+      "y": 779.5,
+      "maxWidth": 389,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.indirizzoRiga2": {
+      "x": 25,
+      "y": 771.0,
+      "maxWidth": 389,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.codiceFiscale": {
+      "x": 25,
+      "y": 749.5,
+      "maxWidth": 98,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.posizioneInps": {
+      "x": 129,
+      "y": 749.5,
+      "maxWidth": 74,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.patInail": {
+      "x": 209,
+      "y": 749.5,
+      "maxWidth": 70,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.unitaLocale": {
+      "x": 285,
+      "y": 749.5,
+      "maxWidth": 129,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.centroDiCosto": {
+      "x": 25,
+      "y": 725.5,
+      "maxWidth": 195,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "azienda.ccnl": {
+      "x": 227,
+      "y": 725.5,
+      "maxWidth": 187,
+      "fontSize": 7.2,
+      "align": "left",
+      "bold": false
+    },
+    "documento.tipologia": {
+      "x": 476,
+      "y": 796.0,
+      "maxWidth": 93,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": true
+    },
+    "documento.numero": {
+      "x": 476,
+      "y": 785.0,
+      "maxWidth": 93,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "documento.dataElaborazione": {
+      "x": 476,
+      "y": 774.0,
+      "maxWidth": 93,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "documento.foglio": {
+      "x": 476,
+      "y": 763.0,
+      "maxWidth": 93,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "documento.periodoRetribuzione": {
+      "x": 498.5,
+      "y": 726.5,
+      "maxWidth": 141.0,
+      "fontSize": 9.5,
+      "align": "center",
+      "bold": true
+    },
+    "dipendente.codice": {
+      "x": 25,
+      "y": 695.5,
+      "maxWidth": 62,
+      "fontSize": 7.5,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.cognomeNome": {
+      "x": 93,
+      "y": 695.5,
+      "maxWidth": 308,
+      "fontSize": 8.5,
+      "align": "left",
+      "bold": true
+    },
+    "dipendente.codiceFiscale": {
+      "x": 408,
+      "y": 695.5,
+      "maxWidth": 99,
+      "fontSize": 7.5,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.matricola": {
+      "x": 513,
+      "y": 695.5,
+      "maxWidth": 57,
+      "fontSize": 7.5,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.dataNascita": {
+      "x": 25,
+      "y": 671.5,
+      "maxWidth": 54,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.dataAssunzione": {
+      "x": 85,
+      "y": 671.5,
+      "maxWidth": 56,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.dataCessazione": {
+      "x": 147,
+      "y": 671.5,
+      "maxWidth": 56,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.qualifica": {
+      "x": 209,
+      "y": 671.5,
+      "maxWidth": 80,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.livello": {
+      "x": 295,
+      "y": 671.5,
+      "maxWidth": 64,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.tipoContratto": {
+      "x": 365,
+      "y": 671.5,
+      "maxWidth": 110,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.partTimePercent": {
+      "x": 522,
+      "y": 671.5,
+      "maxWidth": 40,
+      "fontSize": 7.0,
+      "align": "right",
+      "bold": false
+    },
+    "dipendente.mensilita": {
+      "x": 570,
+      "y": 671.5,
+      "maxWidth": 42,
+      "fontSize": 7.0,
+      "align": "right",
+      "bold": false
+    },
+    "presenze.inpsSettimane": {
+      "x": 37,
+      "y": 638.0,
+      "maxWidth": 26,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.inpsGiorni": {
+      "x": 67,
+      "y": 638.0,
+      "maxWidth": 26,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.inpsOre": {
+      "x": 98,
+      "y": 638.0,
+      "maxWidth": 28,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.giorniLavorati": {
+      "x": 131,
+      "y": 638.0,
+      "maxWidth": 30,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.oreOrdinarie": {
+      "x": 168,
+      "y": 638.0,
+      "maxWidth": 36,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.oreStraordinarie": {
+      "x": 208,
+      "y": 638.0,
+      "maxWidth": 36,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.oreAssenze": {
+      "x": 247,
+      "y": 638.0,
+      "maxWidth": 34,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "presenze.giorniDetrazioni": {
+      "x": 296,
+      "y": 638.0,
+      "maxWidth": 54,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "dipendente.mansione": {
+      "x": 329,
+      "y": 638.0,
+      "maxWidth": 154,
+      "fontSize": 7.0,
+      "align": "left",
+      "bold": false
+    },
+    "dipendente.prossimoScatto": {
+      "x": 529.5,
+      "y": 638.0,
+      "maxWidth": 81,
+      "fontSize": 7.0,
+      "align": "center",
+      "bold": false
+    },
+    "elementi.pagaBase": {
+      "x": 171.5,
+      "y": 609.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.contingenza": {
+      "x": 275.0,
+      "y": 609.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.scatti": {
+      "x": 378.5,
+      "y": 609.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.superminimo": {
+      "x": 482.0,
+      "y": 609.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.edr": {
+      "x": 171.5,
+      "y": 582.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.altriElementi": {
+      "x": 275.0,
+      "y": 582.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.quotaGiornaliera": {
+      "x": 378.5,
+      "y": 582.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.quotaOraria": {
+      "x": 482.0,
+      "y": 582.5,
+      "maxWidth": 95.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "elementi.totale": {
+      "x": 569,
+      "y": 594.5,
+      "maxWidth": 79,
+      "fontSize": 8.5,
+      "align": "right",
+      "bold": true
+    },
+    "elementi.baseUnita": {
+      "x": 529.5,
+      "y": 581.5,
+      "maxWidth": 79,
+      "fontSize": 5.8,
+      "align": "center",
+      "bold": false
+    },
+    "progressivi.imponibileInps": {
+      "x": 161.5,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "progressivi.imponibileInail": {
+      "x": 243.0,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "progressivi.imponibileIrpef": {
+      "x": 324.5,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "progressivi.irpefPagata": {
+      "x": 406.0,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "progressivi.addizRegionale": {
+      "x": 487.5,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "progressivi.addizComunale": {
+      "x": 569.0,
+      "y": 182.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.fondo3112": {
+      "x": 161.5,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.rivalutazione": {
+      "x": 243.0,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.impostaRiv": {
+      "x": 324.5,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.quotaAnno": {
+      "x": 406.0,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.tfrAFondi": {
+      "x": 487.5,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "tfr.anticipiSaldo": {
+      "x": 569.0,
+      "y": 153.5,
+      "maxWidth": 73.5,
+      "fontSize": 7.2,
+      "align": "right",
+      "bold": false
+    },
+    "totali.competenze": {
+      "x": 569,
+      "y": 134.5,
+      "maxWidth": 67,
+      "fontSize": 7.5,
+      "align": "right",
+      "bold": true
+    },
+    "totali.trattenute": {
+      "x": 569,
+      "y": 120.8,
+      "maxWidth": 67,
+      "fontSize": 7.5,
+      "align": "right",
+      "bold": true
+    },
+    "totali.arrotondamento": {
+      "x": 569,
+      "y": 107.2,
+      "maxWidth": 67,
+      "fontSize": 7.5,
+      "align": "right",
+      "bold": false
+    },
+    "totali.nettoDelMese": {
+      "x": 568,
+      "y": 82.0,
+      "maxWidth": 148,
+      "fontSize": 10.5,
+      "align": "right",
+      "bold": true
+    },
+    "comunicazioni.riga1": {
+      "x": 26,
+      "y": 56.5,
+      "maxWidth": 376,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "comunicazioni.riga2": {
+      "x": 26,
+      "y": 47.5,
+      "maxWidth": 376,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "comunicazioni.riga3": {
+      "x": 26,
+      "y": 38.5,
+      "maxWidth": 376,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": false
+    },
+    "pagamento.banca": {
+      "x": 416,
+      "y": 56.5,
+      "maxWidth": 153,
+      "fontSize": 6.8,
+      "align": "left",
+      "bold": true
+    },
+    "pagamento.iban": {
+      "x": 416,
+      "y": 47.5,
+      "maxWidth": 153,
+      "fontSize": 6.6,
+      "align": "left",
+      "bold": false
+    },
+    "pagamento.dettagli": {
+      "x": 416,
+      "y": 38.5,
+      "maxWidth": 153,
+      "fontSize": 6.5,
+      "align": "left",
+      "bold": false
+    },
+    "footer.notaSinistra": {
+      "x": 22.0,
+      "y": 23.0,
+      "maxWidth": 380,
+      "fontSize": 5.5,
+      "align": "left",
+      "bold": false
+    },
+    "footer.notaDestra": {
+      "x": 573.0,
+      "y": 23.0,
+      "maxWidth": 165,
+      "fontSize": 5.5,
+      "align": "right",
+      "bold": false
+    }
+  },
+  "table": {
+    "firstRowY": 542.5,
+    "rowHeight": 11.2,
+    "maxRows": 29,
+    "fontSize": 7.0,
+    "columns": {
+      "sogg": {
+        "x": 33.0,
+        "maxWidth": 18.0,
+        "align": "center"
+      },
+      "codice": {
+        "x": 47.0,
+        "maxWidth": 36.0,
+        "align": "left"
+      },
+      "descrizione": {
+        "x": 89.0,
+        "maxWidth": 195.0,
+        "align": "left"
+      },
+      "importoBase": {
+        "x": 353.0,
+        "maxWidth": 62.0,
+        "align": "right"
+      },
+      "riferimento": {
+        "x": 414.0,
+        "maxWidth": 55.0,
+        "align": "right"
+      },
+      "unita": {
+        "x": 417.0,
+        "maxWidth": 17.0,
+        "align": "left"
+      },
+      "trattenute": {
+        "x": 501.0,
+        "maxWidth": 62.0,
+        "align": "right"
+      },
+      "competenze": {
+        "x": 570.0,
+        "maxWidth": 63.0,
+        "align": "right"
+      }
+    }
+  },
+  "rateiRows": {
+    "ferie": {
+      "y": 118.5,
+      "fontSize": 7.0,
+      "columns": {
+        "residuoAp": {
+          "x": 162.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "maturato": {
+          "x": 230.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "goduto": {
+          "x": 298.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "saldo": {
+          "x": 366.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "unita": {
+          "x": 388.0,
+          "maxWidth": 30.0,
+          "align": "center"
+        }
+      }
+    },
+    "permessi": {
+      "y": 101.2,
+      "fontSize": 7.0,
+      "columns": {
+        "residuoAp": {
+          "x": 162.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "maturato": {
+          "x": 230.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "goduto": {
+          "x": 298.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "saldo": {
+          "x": 366.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "unita": {
+          "x": 388.0,
+          "maxWidth": 30.0,
+          "align": "center"
+        }
+      }
+    },
+    "exFestivita": {
+      "y": 83.8,
+      "fontSize": 7.0,
+      "columns": {
+        "residuoAp": {
+          "x": 162.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "maturato": {
+          "x": 230.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "goduto": {
+          "x": 298.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "saldo": {
+          "x": 366.0,
+          "maxWidth": 60.0,
+          "align": "right"
+        },
+        "unita": {
+          "x": 388.0,
+          "maxWidth": 30.0,
+          "align": "center"
+        }
+      }
+    }
+  }
+}

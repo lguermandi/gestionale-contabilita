@@ -23,6 +23,7 @@ export interface WorkerProfile {
   codiceFiscale: string
   codiceDipendente?: string
   matricola?: string
+  partTimePercent?: number
   dataNascita?: string
   prossimoScatto?: string
   indirizzo?: string
@@ -81,6 +82,11 @@ export interface AttendanceInput {
   oreOrdinarie?: number
   oreStraordinario?: number
   oreFestivita?: number
+  oreAssenze?: number
+  giorniLavorati?: number
+  giorniDetrazioni?: number
+  inpsSettimane?: number
+  inpsGiorni?: number
   oreFerie?: number
   oreRol?: number
   oreMalattia?: number

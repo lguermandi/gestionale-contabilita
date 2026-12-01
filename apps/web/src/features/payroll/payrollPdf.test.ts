@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PDFDocument } from 'pdf-lib'
 import { calculatePayslip, type WorkerProfile } from '../../domain/payroll'
 import { defaultCompanyProfile } from '../../stores/profileStore'
 import { createPayrollAccountingPdf } from './payrollAccountingPdf'
-import { createPayslipPdf } from './payslipPdf'
+import { createPayslipPdf, payslipPdfToBase64 } from './payslipPdf'
+import templateUrl from './template/cedolino-template.pdf?url'
 
 const employee: WorkerProfile = {
   id: 'employee-1',
@@ -19,21 +22,60 @@ const employee: WorkerProfile = {
 }
 
 describe('PDF paghe', () => {
-  it('genera un cedolino A4 di una pagina senza dati di costo aziendale', () => {
-    const payslip = calculatePayslip(employee, 2026, 11)
-    const pdf = createPayslipPdf(payslip, employee, defaultCompanyProfile)
-    expect(pdf.getNumberOfPages()).toBe(1)
-    expect(pdf.internal.pageSize.getWidth()).toBeCloseTo(210)
-    expect(pdf.output()).toContain('%PDF-')
+  let templateBytes: Uint8Array
+
+  beforeEach(async () => {
+    templateBytes = Uint8Array.from(await readFile(new URL('./template/cedolino-template.pdf', import.meta.url)))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(Uint8Array.from(templateBytes))))
   })
 
-  it('aggiunge la pagina frontespizio solo su esplicita impostazione', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('compila il template vettoriale generando un PDF A4 non vuoto di una pagina', async () => {
     const payslip = calculatePayslip(employee, 2026, 11)
-    const pdf = createPayslipPdf(payslip, employee, {
+    const bytes = await createPayslipPdf(payslip, employee, defaultCompanyProfile)
+    const pdf = await PDFDocument.load(bytes)
+    expect(fetch).toHaveBeenCalledWith(templateUrl)
+    expect(pdf.getPageCount()).toBe(1)
+    expect(pdf.getPage(0).getWidth()).toBeCloseTo(595.28)
+    expect(bytes.byteLength).toBeGreaterThan(templateBytes.byteLength)
+    expect(atob(await payslipPdfToBase64(payslip, employee, defaultCompanyProfile)).slice(0, 5)).toBe('%PDF-')
+  })
+
+  it('aggiunge il frontespizio solo se abilitato', async () => {
+    const payslip = calculatePayslip(employee, 2026, 11)
+    const bytes = await createPayslipPdf(payslip, employee, {
       ...defaultCompanyProfile,
       frontespizioIndirizzo: true,
     })
-    expect(pdf.getNumberOfPages()).toBe(2)
+    const pdf = await PDFDocument.load(bytes)
+    expect(pdf.getPageCount()).toBe(2)
+  })
+
+  it('gestisce campi vuoti e testi lunghi senza alterare pagina o griglia', async () => {
+    const payslip = calculatePayslip({ ...employee, nome: 'Nome '.repeat(100), cognome: 'Cognome '.repeat(100) }, 2026, 11)
+    const bytes = await createPayslipPdf(payslip, {
+      ...employee,
+      nome: 'Nome '.repeat(100),
+      cognome: 'Cognome '.repeat(100),
+      qualifica: 'Qualifica molto lunga '.repeat(50),
+    }, {
+      ...defaultCompanyProfile,
+      ragioneSociale: 'Ragione sociale estremamente lunga '.repeat(40),
+      indirizzo: 'Via con indirizzo molto lungo '.repeat(30),
+      codiceAzienda: '',
+    })
+    const pdf = await PDFDocument.load(bytes)
+    expect(pdf.getPageCount()).toBe(1)
+    expect(bytes.byteLength).toBeGreaterThan(templateBytes.byteLength)
+  })
+
+  it('segnala esplicitamente se il template non può essere caricato', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    await expect(createPayslipPdf(calculatePayslip(employee, 2026, 11), employee, defaultCompanyProfile))
+      .rejects.toThrow('Impossibile caricare il template cedolino (404).')
   })
 
   it('genera il prospetto contabile e verifica le scritture bilanciate', () => {

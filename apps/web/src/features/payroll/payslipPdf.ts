@@ -1,416 +1,525 @@
-import { jsPDF } from 'jspdf'
+import type { PDFDocument as PDFDocumentType, PDFFont, PDFPage } from 'pdf-lib'
+import templateUrl from './template/cedolino-template.pdf?url'
+import coordinates from './template/cedolino-coordinates.json'
 import type { AttendanceInput, PayslipResult, WorkerProfile } from '../../domain/payroll'
 import { formatItalianNumber } from '../../domain/payroll'
 import type { CompanyProfile } from '../../stores/profileStore'
 
-const pageWidth = 210
-const margin = 14
-const contentWidth = pageWidth - margin * 2
-const ink: [number, number, number] = [35, 44, 46]
-const muted: [number, number, number] = [91, 99, 101]
-const petrol: [number, number, number] = [19, 75, 76]
-const pale: [number, number, number] = [235, 241, 240]
-
-const money = (value: number) => formatItalianNumber(value, 2)
-const fiveDecimals = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 5, maximumFractionDigits: 5 })
-const quantity = (value: number) => fiveDecimals.format(value)
-const optionalQuantity = (value?: number) => value === undefined ? '—' : quantity(value)
-const rate = (value: number) => `${fiveDecimals.format(value)}%`
-const dateText = (value?: string) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('it-IT') : '—'
-const text = (value?: string | number | null) => value === undefined || value === null || value === '' ? '—' : String(value)
-
-function drawCell(
-  pdf: jsPDF,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  label: string,
-  value: string,
-  options: { bold?: boolean; valueSize?: number; align?: 'left' | 'right' } = {},
-) {
-  pdf.setDrawColor(127, 139, 140)
-  pdf.setLineWidth(0.25)
-  pdf.rect(x, y, width, height)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(6)
-  pdf.setTextColor(...muted)
-  pdf.text(label.toUpperCase(), x + 1.2, y + 2.8)
-  pdf.setFont('helvetica', options.bold ? 'bold' : 'normal')
-  pdf.setFontSize(options.valueSize ?? 7.5)
-  pdf.setTextColor(...ink)
-  const maxWidth = width - 2.4
-  const fitted = pdf.splitTextToSize(value, maxWidth)[0] || '—'
-  pdf.text(fitted, options.align === 'right' ? x + width - 1.2 : x + 1.2, y + height - 1.5, {
-    align: options.align ?? 'left',
-  })
+interface CoordinateField {
+  x: number
+  y: number
+  maxWidth: number
+  fontSize: number
+  align: string
+  bold: boolean
 }
 
-function drawBand(pdf: jsPDF, label: string, y: number, height = 5) {
-  pdf.setFillColor(...petrol)
-  pdf.rect(margin, y, contentWidth, height, 'F')
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(7)
-  pdf.setTextColor(255, 255, 255)
-  pdf.text(label.toLocaleUpperCase('it-IT'), margin + 2, y + height - 1.5)
+interface ColumnCoordinate {
+  x: number
+  maxWidth: number
+  align: string
 }
 
-function drawSectionHeader(pdf: jsPDF, label: string, x: number, y: number, width: number, height = 5) {
-  pdf.setFillColor(...petrol)
-  pdf.rect(x, y, width, height, 'F')
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(6.5)
-  pdf.setTextColor(255, 255, 255)
-  pdf.text(label.toLocaleUpperCase('it-IT'), x + 1.5, y + height - 1.5)
-}
-
-function drawTableRow(
-  pdf: jsPDF,
-  y: number,
-  height: number,
-  columns: number[],
-  values: string[],
-  options: { bold?: boolean; fill?: boolean; color?: [number, number, number] } = {},
-) {
-  if (options.fill) {
-    pdf.setFillColor(...pale)
-    pdf.rect(margin, y, contentWidth, height, 'F')
+interface PayslipLayout {
+  meta: { pageWidth: number; pageHeight: number }
+  fields: Record<string, CoordinateField>
+  table: {
+    firstRowY: number
+    rowHeight: number
+    maxRows: number
+    fontSize: number
+    columns: Record<string, ColumnCoordinate>
   }
-  pdf.setDrawColor(151, 160, 160)
-  pdf.setLineWidth(0.2)
-  pdf.rect(margin, y, contentWidth, height)
-  columns.slice(1).forEach((offset) => pdf.line(margin + offset, y, margin + offset, y + height))
-  pdf.setFont('helvetica', options.bold ? 'bold' : 'normal')
-  pdf.setFontSize(6.7)
-  pdf.setTextColor(...(options.color ?? ink))
-  const aligns: Array<'left' | 'right'> = ['left', 'right', 'right', 'right', 'right']
-  values.forEach((value, index) => {
-    const x = margin + columns[index]
-    const width = (columns[index + 1] ?? contentWidth) - columns[index]
-    const align = aligns[index] ?? 'left'
-    const fitted = pdf.splitTextToSize(value, width - 2)[0] || ''
-    pdf.text(fitted, align === 'right' ? x + width - 1 : x + 1, y + height - 1.3, { align })
+  rateiRows: Record<string, {
+    y: number
+    fontSize: number
+    columns: Record<string, ColumnCoordinate>
+  }>
+}
+
+const layout = coordinates as PayslipLayout
+const formatter = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 5, maximumFractionDigits: 5 })
+const dateFormatter = new Intl.DateTimeFormat('it-IT')
+
+interface VariableRow {
+  sogg?: string
+  codice?: string
+  descrizione: string
+  importoBase?: number
+  riferimento?: number
+  riferimentoKind?: 'quantity' | 'rate'
+  unita?: string
+  trattenute?: number
+  competenze?: number
+}
+
+function safeAmount(value: number | undefined) {
+  return formatItalianNumber(Math.max(0, value ?? 0), 2)
+}
+
+function signedAmount(value: number | undefined) {
+  return formatItalianNumber(value ?? 0, 2)
+}
+
+function quantity(value: number | undefined) {
+  return value === undefined ? '' : formatter.format(Math.max(0, value))
+}
+
+function percentage(value: number | undefined) {
+  return value === undefined ? '' : formatter.format(Math.max(0, value))
+}
+
+function optionalText(value?: string | number | null) {
+  return value === undefined || value === null ? '' : String(value).trim()
+}
+
+function formatDate(value?: string) {
+  if (!value) return ''
+  const parsed = new Date(`${value.slice(0, 10)}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? '' : dateFormatter.format(parsed)
+}
+
+function periodName(month: number, year: number) {
+  const monthLabel = new Intl.DateTimeFormat('it-IT', { month: 'long' }).format(new Date(year, month - 1, 1))
+  return `${monthLabel.charAt(0).toLocaleUpperCase('it-IT')}${monthLabel.slice(1)} ${year}`
+}
+
+function safePdfText(value: string) {
+  const normalized = value
+    .replace(/[’‘]/g, "'")
+    .replace(/[–—]/g, '-')
+    .replace(/×/g, 'x')
+    .replace(/€/g, 'EUR')
+    .replace(/•/g, '*')
+  return Array.from(normalized)
+    .map((character) => (character.codePointAt(0) ?? 0) > 0xff ? '?' : character)
+    .join('')
+}
+
+function drawField(page: PDFPage, regular: PDFFont, bold: PDFFont, field: CoordinateField, value: string) {
+  const content = safePdfText(value)
+  if (!content) return
+
+  const font = field.bold ? bold : regular
+  const minSize = Math.max(5, field.fontSize - 1.8)
+  let size = field.fontSize
+  while (size > minSize && font.widthOfTextAtSize(content, size) > field.maxWidth) {
+    size = Math.max(minSize, size - 0.2)
+  }
+
+  let rendered = content
+  if (font.widthOfTextAtSize(rendered, size) > field.maxWidth) {
+    const ellipsis = '...'
+    let prefix = rendered
+    while (prefix && font.widthOfTextAtSize(`${prefix}${ellipsis}`, size) > field.maxWidth) {
+      prefix = prefix.slice(0, -1)
+    }
+    rendered = prefix ? `${prefix}${ellipsis}` : ''
+  }
+  if (!rendered) return
+
+  const textWidth = font.widthOfTextAtSize(rendered, size)
+  const x = field.align === 'right'
+    ? field.x - textWidth
+    : field.align === 'center'
+      ? field.x - textWidth / 2
+      : field.x
+  page.drawText(rendered, { x, y: field.y, size, font })
+}
+
+function drawColumn(
+  page: PDFPage,
+  regular: PDFFont,
+  bold: PDFFont,
+  column: ColumnCoordinate,
+  y: number,
+  fontSize: number,
+  value: string,
+) {
+  drawField(page, regular, bold, { ...column, y, fontSize, bold: false }, value)
+}
+
+function createVariableRows(payslip: PayslipResult, worker: WorkerProfile, attendance: AttendanceInput): VariableRow[] {
+  if (payslip.workerType !== 'subordinate') {
+    return [
+      { codice: 'COMP01', descrizione: 'Compenso lordo', importoBase: payslip.competenze, competenze: payslip.competenze },
+      ...(payslip.workerType === 'occasional'
+        ? [{ codice: 'F1040', descrizione: 'Ritenuta d’acconto', riferimento: worker.ritenutaAccontoPercent ?? 20, riferimentoKind: 'rate' as const, unita: '%', trattenute: payslip.ritenutaAcconto }]
+        : [{ codice: 'F02000', descrizione: 'IRPEF sportivi oltre soglia', trattenute: payslip.irpefSports }]),
+      ...(payslip.inpsGestioneSeparataDipendente > 0
+        ? [{
+          codice: 'Z00875',
+          descrizione: 'INPS Gestione Separata a carico collaboratore',
+          importoBase: payslip.imponibileInps,
+          riferimento: worker.aliquotaGestioneSeparata ?? worker.aliquotaInpsSportivi ?? 33.72,
+          riferimentoKind: 'rate' as const,
+          unita: '%',
+          trattenute: payslip.inpsGestioneSeparataDipendente,
+        }]
+        : []),
+      ...(payslip.marcaDaBollo > 0
+        ? [{ codice: 'BOLLO', descrizione: 'Imposta di bollo', trattenute: payslip.marcaDaBollo }]
+        : []),
+      {
+        codice: 'ANN01',
+        descrizione: 'Progressivo compensi annuo',
+        importoBase: payslip.annualCumulativeAfter,
+        riferimento: payslip.workerType === 'sports' ? 15_000 : 5_000,
+        riferimentoKind: 'quantity',
+        unita: 'EUR',
+      },
+    ]
+  }
+
+  const ordinary = Math.max(0, payslip.competenze - payslip.details.straordinario - payslip.details.festivita
+    - payslip.details.ferie - payslip.details.rol - payslip.details.malattia)
+  const employeeInpsRate = worker.aliquotaInpsDipendente
+    ?? (worker.contractType?.toLowerCase().includes('apprend') ? 5.84 : 9.19)
+  const rows: VariableRow[] = [
+    {
+      codice: 'Z00001',
+      descrizione: 'Retribuzione ordinaria',
+      importoBase: ordinary,
+      riferimento: attendance.oreOrdinarie,
+      riferimentoKind: 'quantity',
+      unita: 'ORE',
+      competenze: ordinary,
+    },
+    {
+      codice: '001119',
+      descrizione: 'Maggiorazioni / straordinari',
+      importoBase: payslip.details.straordinario,
+      riferimento: attendance.oreStraordinario,
+      riferimentoKind: 'quantity',
+      unita: 'ORE',
+      competenze: payslip.details.straordinario,
+    },
+    ...(payslip.details.festivita > 0
+      ? [{
+        codice: 'Z00010',
+        descrizione: 'Festività',
+        importoBase: payslip.details.festivita,
+        riferimento: attendance.oreFestivita,
+        riferimentoKind: 'quantity' as const,
+        unita: 'ORE',
+        competenze: payslip.details.festivita,
+      }]
+      : []),
+    ...(payslip.details.ferie > 0
+      ? [{
+        codice: 'Z51009',
+        descrizione: 'Ferie',
+        importoBase: payslip.details.ferie,
+        riferimento: attendance.oreFerie,
+        riferimentoKind: 'quantity' as const,
+        unita: 'ORE',
+        competenze: payslip.details.ferie,
+      }]
+      : []),
+    ...(payslip.details.rol > 0
+      ? [{
+        codice: 'Z51010',
+        descrizione: 'Permessi ROL',
+        importoBase: payslip.details.rol,
+        riferimento: attendance.oreRol,
+        riferimentoKind: 'quantity' as const,
+        unita: 'ORE',
+        competenze: payslip.details.rol,
+      }]
+      : []),
+    ...(payslip.details.malattia > 0
+      ? [{
+        codice: 'MAL01',
+        descrizione: 'Assenza / malattia retribuita',
+        importoBase: payslip.details.malattia,
+        riferimento: attendance.oreMalattia,
+        riferimentoKind: 'quantity' as const,
+        unita: 'ORE',
+        competenze: payslip.details.malattia,
+      }]
+      : []),
+    {
+      codice: 'Z00875',
+      descrizione: 'Contributi IVS / INPS lavoratore',
+      importoBase: payslip.imponibileInps,
+      riferimento: employeeInpsRate,
+      riferimentoKind: 'rate',
+      unita: '%',
+      trattenute: payslip.inpsDipendente,
+    },
+    {
+      codice: 'F02000',
+      descrizione: 'Imponibile IRPEF del mese',
+      importoBase: payslip.imponibileIrpef,
+    },
+    { codice: 'F02010', descrizione: 'IRPEF lorda', importoBase: payslip.irpefLordo },
+    { codice: 'F02500', descrizione: 'Detrazioni lavoro dipendente', competenze: payslip.detrazioni },
+    { codice: 'F03020', descrizione: 'Ritenute IRPEF nette', trattenute: payslip.irpefNetta },
+    ...(payslip.addizionaleRegionale > 0
+      ? [{ codice: 'F03110', descrizione: 'Addizionale regionale', trattenute: payslip.addizionaleRegionale }]
+      : []),
+    ...(payslip.addizionaleComunale > 0
+      ? [{ codice: 'F03120', descrizione: 'Addizionale comunale', trattenute: payslip.addizionaleComunale }]
+      : []),
+    ...(payslip.pensionFundWorkerContribution > 0
+      ? [{ codice: 'FONDO', descrizione: `Contributo dipendente ${worker.fondoPensioneNome || 'Fondo Pensione'}`, trattenute: payslip.pensionFundWorkerContribution }]
+      : []),
+    { codice: 'TFR01', descrizione: 'Retribuzione utile T.F.R.', importoBase: payslip.competenze },
+    { codice: 'TFR02', descrizione: 'Quota T.F.R. del mese', competenze: payslip.tfrQuotaMese },
+    { codice: 'INAIL', descrizione: 'Imponibile INAIL', importoBase: payslip.imponibileInps },
+  ]
+  return rows
+}
+
+function drawTable(page: PDFPage, regular: PDFFont, bold: PDFFont, payslip: PayslipResult, worker: WorkerProfile, attendance: AttendanceInput) {
+  const rows = createVariableRows(payslip, worker, attendance)
+  const columns = layout.table.columns
+  rows.slice(0, layout.table.maxRows).forEach((row, index) => {
+    const y = layout.table.firstRowY - index * layout.table.rowHeight
+    const reference = row.riferimento === undefined
+      ? ''
+      : row.riferimentoKind === 'rate'
+        ? percentage(row.riferimento)
+        : quantity(row.riferimento)
+    drawColumn(page, regular, bold, columns.sogg, y, layout.table.fontSize, row.sogg ?? '')
+    drawColumn(page, regular, bold, columns.codice, y, layout.table.fontSize, row.codice ?? '')
+    drawColumn(page, regular, bold, columns.descrizione, y, layout.table.fontSize, row.descrizione)
+    drawColumn(page, regular, bold, columns.importoBase, y, layout.table.fontSize, row.importoBase === undefined ? '' : safeAmount(row.importoBase))
+    drawColumn(page, regular, bold, columns.riferimento, y, layout.table.fontSize, reference)
+    drawColumn(page, regular, bold, columns.unita, y, layout.table.fontSize, row.unita ?? '')
+    drawColumn(page, regular, bold, columns.trattenute, y, layout.table.fontSize, row.trattenute === undefined ? '' : safeAmount(row.trattenute))
+    drawColumn(page, regular, bold, columns.competenze, y, layout.table.fontSize, row.competenze === undefined ? '' : safeAmount(row.competenze))
   })
 }
 
-function monthName(month: number) {
-  const name = new Intl.DateTimeFormat('it-IT', { month: 'long' }).format(new Date(2026, month - 1, 1))
-  return `${name.charAt(0).toLocaleUpperCase('it-IT')}${name.slice(1)}`
+function drawRateiRows(page: PDFPage, regular: PDFFont, bold: PDFFont, payslip: PayslipResult) {
+  const rows = {
+    ferie: payslip.progressivi.ferie,
+    permessi: payslip.progressivi.rol,
+    exFestivita: undefined,
+  }
+  Object.entries(rows).forEach(([name, progress]) => {
+    const rowLayout = layout.rateiRows[name]
+    if (!rowLayout) return
+    const values = progress ? {
+      residuoAp: progress.ap,
+      maturato: progress.maturati,
+      goduto: progress.goduti,
+      saldo: progress.ap + progress.maturati - progress.goduti,
+      unita: 'ORE',
+    } : {
+      residuoAp: undefined,
+      maturato: undefined,
+      goduto: undefined,
+      saldo: undefined,
+      unita: 'ORE',
+    }
+    for (const [key, column] of Object.entries(rowLayout.columns)) {
+      const value = values[key as keyof typeof values]
+      drawColumn(
+        page,
+        regular,
+        bold,
+        column,
+        rowLayout.y,
+        rowLayout.fontSize,
+        key === 'unita' ? values.unita : typeof value === 'number' ? quantity(value) : '',
+      )
+    }
+  })
 }
 
-function drawAddressCover(pdf: jsPDF, worker: WorkerProfile, company: CompanyProfile) {
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(10)
-  pdf.setTextColor(...ink)
-  pdf.text(company.ragioneSociale || 'Datore di lavoro', margin, 24)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(8)
-  pdf.text([company.indirizzo, [company.cap, company.comune, company.provincia].filter(Boolean).join(' ')].filter(Boolean), margin, 30)
-
-  pdf.setDrawColor(...petrol)
-  pdf.setLineWidth(0.5)
-  pdf.rect(105, 105, 85, 38)
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(10)
-  pdf.setTextColor(...ink)
-  pdf.text(`${worker.cognome} ${worker.nome}`, 110, 117)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(8)
-  pdf.text(worker.indirizzo || 'Indirizzo non indicato', 110, 124)
-  pdf.text([worker.cap, worker.comune, worker.provincia].filter(Boolean).join(' ') || 'CAP e comune non indicati', 110, 130)
-  pdf.setFontSize(6)
-  pdf.setTextColor(...muted)
-  pdf.text('FRONTESPIZIO PER BUSTA FINESTRATA', margin, 280)
-}
-
-function drawBody(
-  pdf: jsPDF,
+function createFieldValues(
   payslip: PayslipResult,
   worker: WorkerProfile,
   company: CompanyProfile,
   attendance: AttendanceInput,
   pageNumber: number,
 ) {
-  const subordinate = payslip.workerType === 'subordinate'
-  const label = subordinate ? 'CEDOLINO PAGA' : 'PROSPETTO COMPENSO'
-  const companyFields = [
-    ['Codice Azienda', company.codiceAzienda],
-    ['Ragione Sociale', company.ragioneSociale],
-    ['Indirizzo', company.indirizzo],
-    ['Codice Fiscale', company.codiceFiscale],
-    ['Posizione INPS', company.posizioneInps],
-    ['PAT INAIL', company.patInail],
-    ['Filiale/Dipendenza', company.filiale],
-    ['Unità locale sede', company.unitaLocale],
-    ['Centro di costo', company.centroDiCosto],
-  ] as const
-
-  drawBand(pdf, label, 8, 5)
-  const companyY = 13
-  const companyRowHeight = 5.2
-  const leftWidth = 124
-  const cellWidth = leftWidth / 3
-  companyFields.forEach(([fieldLabel, value], index) => {
-    const row = Math.floor(index / 3)
-    const column = index % 3
-    drawCell(pdf, margin + column * cellWidth, companyY + row * companyRowHeight, cellWidth, companyRowHeight, fieldLabel, text(value))
-  })
-  const periodX = margin + leftWidth
-  const periodWidth = contentWidth - leftWidth
-  pdf.setFillColor(...pale)
-  pdf.rect(periodX, companyY, periodWidth, companyRowHeight * 3, 'F')
-  pdf.setDrawColor(...petrol)
-  pdf.setLineWidth(0.5)
-  pdf.rect(periodX, companyY, periodWidth, companyRowHeight * 3)
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(7)
-  pdf.setTextColor(...petrol)
-  pdf.text('PERIODO DI RETRIBUZIONE', periodX + 3, companyY + 5)
-  pdf.setTextColor(...ink)
-  pdf.setFontSize(12)
-  pdf.text(`${monthName(payslip.month)} ${payslip.year}`, periodX + 3, companyY + 12)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(6.5)
-  pdf.text(`Elaborato: ${new Date().toLocaleString('it-IT')}`, periodX + 3, companyY + 18)
-  pdf.text(`Pagina ${pageNumber}`, periodX + 3, companyY + 23)
-
-  drawBand(pdf, 'Anagrafica, presenze ed elementi della retribuzione', 30, 5)
-  const y = 35
-  const widths = [30, 67, 45, 30, 26]
-  const employeeCells = [
-    ['Codice dipendente', text(worker.codiceDipendente)],
-    ['COGNOME E NOME', `${worker.cognome} ${worker.nome}`],
-    ['Codice Fiscale', worker.codiceFiscale],
-    ['Matricola', text(worker.matricola)],
-    ['Tipologia', subordinate ? 'Dipendente' : worker.workerType === 'sports' ? 'Coll. sportivo' : 'Occasionale'],
-  ]
-  let x = margin
-  employeeCells.forEach(([fieldLabel, value], index) => {
-    drawCell(pdf, x, y, widths[index], 8, fieldLabel, value, { bold: index === 1, valueSize: index === 1 ? 8.5 : 7.3 })
-    x += widths[index]
-  })
-  const contractFields: Array<[string, string]> = [
-    ['Data di Nascita', dateText(worker.dataNascita)],
-    ['Data Assunzione', dateText(worker.dataAssunzione)],
-    ['Data Cessazione', dateText(worker.dataFineRapporto)],
-    ['Qualifica', text(worker.qualifica)],
-    ['Livello', text(worker.livello)],
-    ['Tipo contratto', text(worker.contractType ?? (worker.workerType === 'occasional' ? 'Prest. occasionale' : worker.workerType === 'sports' ? 'Coll. sportivo' : 'T.Indeterminato'))],
-    ['PROSSIMO SCATTO', dateText(worker.prossimoScatto)],
-  ]
-  const contractWidths = [25, 25, 25, 30, 20, 38, 35]
-  x = margin
-  contractFields.forEach(([fieldLabel, value], index) => {
-    drawCell(pdf, x, y + 8, contractWidths[index], 7, fieldLabel, value, { valueSize: 6.7 })
-    x += contractWidths[index]
-  })
-
-  const attendanceY = y + 15
-  const presenceWidths = [45, 41, 46, 50]
-  const presenceGroups = [
-    ['INPS', `Sett. —  Giorni —  Ore ${optionalQuantity(attendance.oreOrdinarie)}`],
-    ['MINIMALE', '—'],
-    ['LAVORATO', `Gg —  Ore ${optionalQuantity(attendance.oreOrdinarie)}  Straord. ${optionalQuantity(attendance.oreStraordinario)}`],
-    ['IRPEF', 'Giorni detrazione —'],
-  ]
-  x = margin
-  presenceGroups.forEach(([fieldLabel, value], index) => {
-    drawCell(pdf, x, attendanceY, presenceWidths[index], 7, fieldLabel, value, { valueSize: 6.4 })
-    x += presenceWidths[index]
-  })
-  drawSectionHeader(pdf, 'Elementi della retribuzione', margin, attendanceY + 7, contentWidth)
-  const elementNames = ['Retr. Naz. / Paga Base', 'Contingenza', 'Scatti', 'Superminimo', 'Altri elementi', 'TOTALE']
-  const elementValues = [
-    worker.pagaBaseOraria && worker.pagaBaseOraria > 0
-      ? `${fiveDecimals.format(worker.pagaBaseOraria)} €/h`
-      : money(payslip.details.pagaBase),
-    money(payslip.details.contingenza),
-    money(payslip.details.scattiAnzianita),
-    money(payslip.details.superminimo),
-    '—',
-    money(payslip.retribuzioneFissa || payslip.competenze),
-  ]
-  const elementWidth = contentWidth / elementNames.length
-  elementNames.forEach((fieldLabel, index) => drawCell(
-    pdf,
-    margin + index * elementWidth,
-    attendanceY + 12,
-    elementWidth,
-    8,
-    fieldLabel,
-    elementValues[index],
-    { bold: index === elementNames.length - 1, align: 'right', valueSize: 7 },
-  ))
-
-  const tableY = 73
-  const columns = [0, 79, 107, 136, 159, contentWidth]
-  drawTableRow(pdf, tableY, 6, columns, ['VOCI VARIABILI DEL MESE', 'IMPORTO BASE', 'RIFERIMENTO', 'TRATTENUTE', 'COMPETENZE'], { bold: true, fill: true, color: [255, 255, 255] })
-  pdf.setFillColor(...petrol)
-  pdf.rect(margin, tableY, contentWidth, 6, 'F')
-  pdf.setDrawColor(151, 160, 160)
-  pdf.setLineWidth(0.2)
-  columns.slice(1, -1).forEach((offset) => pdf.line(margin + offset, tableY, margin + offset, tableY + 6))
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(6.3)
-  pdf.setTextColor(255, 255, 255)
-  ;['VOCI VARIABILI DEL MESE', 'IMPORTO BASE', 'RIFERIMENTO', 'TRATTENUTE', 'COMPETENZE'].forEach((item, index) => {
-    const width = columns[index + 1] - columns[index]
-    pdf.text(item, margin + columns[index] + 1, tableY + 4, { maxWidth: width - 2 })
-  })
-
-  const contributionRate = worker.aliquotaInpsDipendente ?? (worker.contractType?.toLowerCase().includes('apprend') ? 5.84 : 9.19)
+  const currentDate = dateFormatter.format(new Date())
+  const companyAddress = (company.indirizzo || '').split(/\r?\n/)
+  const locality = [company.cap, company.comune, company.provincia].filter(Boolean).join(' ')
+  const monthlyDeductions = payslip.workerType === 'subordinate'
+    ? payslip.inpsDipendente + payslip.irpefNetta + payslip.addizionaleRegionale + payslip.addizionaleComunale + payslip.pensionFundWorkerContribution
+    : payslip.ritenutaAcconto + payslip.irpefSports + payslip.marcaDaBollo + payslip.inpsGestioneSeparataDipendente
   const hourlyRate = worker.pagaBaseOraria
     ?? ((worker.pagaBaseMensile ?? ((worker.ral ?? 0) / 12)) / ((worker.oreSettimanaliContrattuali ?? 40) * 52 / 12))
-  const rows: Array<{ block?: boolean; values: string[]; bold?: boolean }> = subordinate ? [
-    { values: ['Z00001  Retribuzione ordinaria', money(payslip.competenze - payslip.details.straordinario - payslip.details.festivita - payslip.details.ferie - payslip.details.rol - payslip.details.malattia), `${optionalQuantity(attendance.oreOrdinarie)} ORE × ${fiveDecimals.format(hourlyRate)} €/h`, '', money(payslip.competenze - payslip.details.straordinario - payslip.details.festivita - payslip.details.ferie - payslip.details.rol - payslip.details.malattia)] },
-    { values: ['001119  Maggiorazioni / straordinari', money(payslip.details.straordinario), `${optionalQuantity(attendance.oreStraordinario)} ORE · ${rate(worker.maggiorazioneStraordinariPercent ?? 25)}`, '', money(payslip.details.straordinario)] },
-    { values: ['Z50000  13ª mensilità', '—', '—', '', ''] },
-    { values: ['Z51009  Ferie non godute', money(payslip.details.ferie), `${optionalQuantity(attendance.oreFerie)} ORE`, '', money(payslip.details.ferie)] },
-    { values: ['Z51010  Permessi ROL non goduti', money(payslip.details.rol), `${optionalQuantity(attendance.oreRol)} ORE`, '', money(payslip.details.rol)] },
-    { values: ['001545  E.D.R. / premi', money(payslip.details.festivita + payslip.details.malattia), 'Festività / malattia', '', money(payslip.details.festivita + payslip.details.malattia)] },
-    { block: true, values: ['', '', '', '', ''] },
-    { values: ['Z00055  Fondi bilaterali / FIS', '—', '—', '', ''] },
-    { values: ['Z00875  Contributi IVS / INPS lavoratore', money(payslip.imponibileInps), rate(contributionRate), money(payslip.inpsDipendente), ''] },
-    { block: true, values: ['', '', '', '', ''] },
-    { values: ['F02000  Imponibile IRPEF', money(payslip.imponibileIrpef), 'Imponibile fiscale', '', ''] },
-    { values: ['F02010  IRPEF lorda', money(payslip.irpefLordo), 'Aliquota progressiva', '', ''] },
-    { values: ['F02500  Detrazioni lavoro dipendente', '', '', '', money(payslip.detrazioni)] },
-    { values: ['F03020  Ritenute IRPEF', '', '', money(payslip.irpefNetta), ''] },
-    { values: ['Addizionale regionale / comunale', '', '', money(payslip.addizionaleRegionale + payslip.addizionaleComunale), ''] },
-    ...(payslip.pensionFundWorkerContribution > 0 ? [{ values: ['Trattenuta volontaria Fondo Pensione', '', '', money(payslip.pensionFundWorkerContribution), ''] }] : []),
-    { block: true, values: ['', '', '', '', ''] },
-    { values: ['Retribuzione utile T.F.R.', money(payslip.competenze), 'Base di calcolo', '', ''] },
-    { values: ['Quota T.F.R.', '', '', '', money(payslip.tfrQuotaMese)] },
-    { values: ['Imp. INAIL', money(payslip.imponibileInps), text(worker.voceTariffaInail), '', ''] },
-  ] : [
-    { values: ['Compenso lordo', money(payslip.competenze), 'Compenso del periodo', '', money(payslip.competenze)] },
-    { values: ['Ritenuta d’acconto / IRPEF', '', rate(worker.ritenutaAccontoPercent ?? 20), money(payslip.ritenutaAcconto + payslip.irpefSports), ''] },
-    { values: ['Contributi Gestione Separata', money(payslip.imponibileInps), rate(worker.aliquotaGestioneSeparata ?? worker.aliquotaInpsSportivi ?? 33.72), money(payslip.inpsGestioneSeparataDipendente), ''] },
-    { values: ['Marca da bollo', '', '', money(payslip.marcaDaBollo), ''] },
-    { values: ['Progressivo soglia annua', money(payslip.annualCumulativeAfter), worker.workerType === 'sports' ? 'Soglie 5.000 / 15.000 €' : 'Soglia 5.000 €', '', ''] },
-  ]
-  const rowHeight = 4.7
-  let rowY = tableY + 6
-  rows.forEach((row) => {
-    if (row.block) {
-      pdf.setDrawColor(151, 160, 160)
-      pdf.setLineWidth(0.2)
-      pdf.line(margin, rowY + 1.8, margin + contentWidth, rowY + 1.8)
-      rowY += 3.2
-      return
-    }
-    drawTableRow(pdf, rowY, rowHeight, columns, row.values, { bold: row.bold })
-    rowY += rowHeight
-  })
-
-  const totalsY = 174
-  const halfWidth = contentWidth / 2
-  drawSectionHeader(pdf, 'Progressivi', margin, totalsY, halfWidth, 5)
-  drawSectionHeader(pdf, 'T.F.R.', margin + halfWidth, totalsY, halfWidth, 5)
-  const progressLabels = ['Imp. INPS', 'Imp. INAIL', 'Imp. IRPEF', 'IRPEF pagata']
-  const progressValues = ['—', '—', '—', '—']
-  progressLabels.forEach((field, index) => {
-    drawCell(pdf, margin + (index % 2) * (halfWidth / 2), totalsY + 5 + Math.floor(index / 2) * 8, halfWidth / 2, 8, field, progressValues[index], { align: 'right', valueSize: 6.7 })
-  })
-  const tfrLabels = ['F.do 31/12', 'Rivalutaz.', 'Imp. rival.', 'Quota anno', 'TFR a fondi', 'Anticipi']
-  const tfrValues = [
-    money(worker.tfrProgressivo ?? 0),
-    '—',
-    '—',
-    '—',
-    money(payslip.pensionFundTfrContribution),
-    '—',
-  ]
-  const tfrWidth = halfWidth / tfrLabels.length
-  tfrLabels.forEach((field, index) => drawCell(pdf, margin + halfWidth + index * tfrWidth, totalsY + 5, tfrWidth, 16, field, tfrValues[index], { align: 'right', valueSize: 6.4 }))
-
-  const lowerY = 200
-  const rateWidth = 111
-  drawSectionHeader(pdf, 'Ratei', margin, lowerY, rateWidth, 5)
-  drawSectionHeader(pdf, 'Totali', margin + rateWidth, lowerY, contentWidth - rateWidth, 5)
-  const rateHeadings = ['Voce', 'Residuo AP', 'Maturato', 'Goduto', 'Saldo', 'Unità']
-  const rateColumns = [0, 26, 43, 60, 77, 94, rateWidth]
-  drawTableRow(pdf, lowerY + 5, 5, rateColumns, rateHeadings, { bold: true, fill: true })
-  const ferieSaldo = payslip.progressivi.ferie.ap + payslip.progressivi.ferie.maturati - payslip.progressivi.ferie.goduti
-  const rolSaldo = payslip.progressivi.rol.ap + payslip.progressivi.rol.maturati - payslip.progressivi.rol.goduti
-  drawTableRow(pdf, lowerY + 10, 5, rateColumns, ['Ferie', quantity(payslip.progressivi.ferie.ap), quantity(payslip.progressivi.ferie.maturati), quantity(payslip.progressivi.ferie.goduti), quantity(ferieSaldo), 'ORE'])
-  drawTableRow(pdf, lowerY + 15, 5, rateColumns, ['Permessi (ROL)', quantity(payslip.progressivi.rol.ap), quantity(payslip.progressivi.rol.maturati), quantity(payslip.progressivi.rol.goduti), quantity(rolSaldo), 'ORE'])
-  const totalX = margin + rateWidth
-  const totalWidth = contentWidth - rateWidth
-  drawCell(pdf, totalX, lowerY + 5, totalWidth, 6, 'TOTALE COMPETENZE', money(payslip.competenze), { bold: true, align: 'right' })
-  const deductions = payslip.competenze - payslip.netto
-  drawCell(pdf, totalX, lowerY + 11, totalWidth, 6, 'TOTALE TRATTENUTE', money(deductions), { bold: true, align: 'right' })
-  drawCell(pdf, totalX, lowerY + 17, totalWidth, 5, 'ARROTONDAMENTO', money(payslip.arrotondamento ?? 0), { align: 'right' })
-  pdf.setDrawColor(...petrol)
-  pdf.setLineWidth(0.8)
-  pdf.setFillColor(...pale)
-  pdf.rect(totalX, lowerY + 22, totalWidth, 10, 'FD')
-  pdf.setFont('helvetica', 'bold')
-  pdf.setFontSize(7)
-  pdf.setTextColor(...petrol)
-  pdf.text('NETTO DEL MESE', totalX + 2, lowerY + 26)
-  pdf.setFontSize(11)
-  pdf.setTextColor(...ink)
-  pdf.text(money(payslip.netto), totalX + totalWidth - 2, lowerY + 30, { align: 'right' })
-
-  drawSectionHeader(pdf, 'Comunicazioni', margin, 237, rateWidth, 5)
-  drawCell(pdf, margin, 242, rateWidth, 25, '', [
-    worker.fondoPensioneNome && payslip.pensionFundTfrContribution ? `TFR conferito a ${worker.fondoPensioneNome}.` : '',
-    payslip.workerType !== 'subordinate'
-      ? `Progressivo annuo: ${money(payslip.annualCumulativeAfter)} · soglia ${worker.workerType === 'sports' ? '5.000 / 15.000' : '5.000'} euro.`
-      : '',
-  ].filter(Boolean).join(' ') || 'Nessuna comunicazione.', { valueSize: 7 })
-  drawSectionHeader(pdf, 'Coordinate bancarie di accredito', margin + rateWidth, 237, contentWidth - rateWidth, 5)
+  const dailyRate = (worker.pagaBaseMensile ?? ((worker.ral ?? 0) / 12)) / 26
   const bankCoordinates = [
-    worker.nomeBanca,
-    worker.iban,
-    !worker.iban && worker.abi ? `ABI ${worker.abi}` : '',
-    !worker.iban && worker.cab ? `CAB ${worker.cab}` : '',
-    !worker.iban && worker.contoCorrente ? `C/C ${worker.contoCorrente}` : '',
-  ].filter(Boolean).join(' · ')
-  drawCell(pdf, margin + rateWidth, 242, contentWidth - rateWidth, 25, 'Nome Banca / IBAN / ABI-CAB-C/C', bankCoordinates || '—', { valueSize: 7 })
-  pdf.setDrawColor(151, 160, 160)
-  pdf.setLineWidth(0.2)
-  pdf.line(margin, 273, margin + contentWidth, 273)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(6)
-  pdf.setTextColor(...muted)
-  pdf.text(`${company.ragioneSociale || 'Datore di lavoro'} · C.F. ${company.codiceFiscale || '—'} · Documento riepilogativo dei dati retributivi elaborati.`, margin, 278)
+    worker.abi ? `ABI ${worker.abi}` : '',
+    worker.cab ? `CAB ${worker.cab}` : '',
+    worker.contoCorrente ? `C/C ${worker.contoCorrente}` : '',
+  ].filter(Boolean).join(' ')
+  const fundNotice = worker.fondoPensioneNome
+    ? `Fondo pensione: ${worker.fondoPensioneNome}; quota dipendente ${safeAmount(payslip.pensionFundWorkerContribution)} EUR, quota azienda ${safeAmount(payslip.pensionFundEmployerContribution)} EUR.`
+    : ''
+  const notes = [attendance.note, worker.mansione ? `Mansione: ${worker.mansione}.` : ''].filter(Boolean)
+
+  return {
+    'azienda.codice': optionalText(company.codiceAzienda),
+    'azienda.ragioneSociale': optionalText(company.ragioneSociale),
+    'azienda.indirizzoRiga1': optionalText(companyAddress[0]),
+    'azienda.indirizzoRiga2': optionalText(companyAddress.slice(1).join(' ') || locality),
+    'azienda.codiceFiscale': [company.codiceFiscale, company.partitaIva].filter(Boolean).join(' / '),
+    'azienda.posizioneInps': optionalText(company.posizioneInps),
+    'azienda.patInail': optionalText(company.patInail),
+    'azienda.unitaLocale': optionalText(company.unitaLocale || company.filiale),
+    'azienda.centroDiCosto': optionalText(company.centroDiCosto),
+    'azienda.ccnl': optionalText(worker.ccnl),
+    'documento.tipologia': payslip.workerType === 'subordinate' ? 'Lavoro Dipendente' : payslip.workerType === 'sports' ? 'Collaboratore Sportivo' : 'Prestazione Occasionale',
+    'documento.numero': `PAY-${payslip.year}-${String(payslip.month).padStart(2, '0')}-${worker.codiceDipendente || worker.id}`,
+    'documento.dataElaborazione': currentDate,
+    'documento.foglio': `${pageNumber} di ${pageNumber}`,
+    'documento.periodoRetribuzione': periodName(payslip.month, payslip.year),
+    'dipendente.codice': optionalText(worker.codiceDipendente),
+    'dipendente.cognomeNome': `${worker.cognome} ${worker.nome}`.trim(),
+    'dipendente.codiceFiscale': optionalText(worker.codiceFiscale),
+    'dipendente.matricola': optionalText(worker.matricola),
+    'dipendente.dataNascita': formatDate(worker.dataNascita),
+    'dipendente.dataAssunzione': formatDate(worker.dataAssunzione),
+    'dipendente.dataCessazione': formatDate(worker.dataFineRapporto),
+    'dipendente.qualifica': optionalText(worker.qualifica),
+    'dipendente.livello': optionalText(worker.livello),
+    'dipendente.tipoContratto': optionalText(worker.contractType ?? (payslip.workerType === 'occasional' ? 'Prest. occasionale' : payslip.workerType === 'sports' ? 'Coll. sportivo' : 'Indeterminato')),
+    'dipendente.partTimePercent': worker.partTimePercent === undefined ? '' : `${percentage(worker.partTimePercent)}%`,
+    'dipendente.mensilita': String(worker.mensilita),
+    'presenze.inpsSettimane': attendance.inpsSettimane === undefined ? '' : quantity(attendance.inpsSettimane),
+    'presenze.inpsGiorni': attendance.inpsGiorni === undefined ? '' : quantity(attendance.inpsGiorni),
+    'presenze.inpsOre': attendance.oreOrdinarie === undefined ? '' : quantity(attendance.oreOrdinarie),
+    'presenze.giorniLavorati': attendance.giorniLavorati === undefined ? '' : quantity(attendance.giorniLavorati),
+    'presenze.oreOrdinarie': attendance.oreOrdinarie === undefined ? '' : quantity(attendance.oreOrdinarie),
+    'presenze.oreStraordinarie': attendance.oreStraordinario === undefined ? '' : quantity(attendance.oreStraordinario),
+    'presenze.oreAssenze': attendance.oreAssenze === undefined ? '' : quantity(attendance.oreAssenze),
+    'presenze.giorniDetrazioni': attendance.giorniDetrazioni === undefined ? '' : quantity(attendance.giorniDetrazioni),
+    'dipendente.mansione': optionalText(worker.mansione),
+    'dipendente.prossimoScatto': formatDate(worker.prossimoScatto),
+    'elementi.pagaBase': safeAmount(payslip.details.pagaBase),
+    'elementi.contingenza': safeAmount(payslip.details.contingenza),
+    'elementi.scatti': safeAmount(payslip.details.scattiAnzianita),
+    'elementi.superminimo': safeAmount(payslip.details.superminimo),
+    'elementi.edr': '',
+    'elementi.altriElementi': '',
+    'elementi.quotaGiornaliera': dailyRate > 0 ? safeAmount(dailyRate) : '',
+    'elementi.quotaOraria': hourlyRate > 0 ? safeAmount(hourlyRate) : '',
+    'elementi.totale': safeAmount(payslip.retribuzioneFissa || payslip.competenze),
+    'elementi.baseUnita': hourlyRate > 0 ? 'Paga oraria' : 'Mensile',
+    'progressivi.imponibileInps': '',
+    'progressivi.imponibileInail': '',
+    'progressivi.imponibileIrpef': '',
+    'progressivi.irpefPagata': '',
+    'progressivi.addizRegionale': '',
+    'progressivi.addizComunale': '',
+    'tfr.fondo3112': worker.tfrProgressivo === undefined ? '' : safeAmount(worker.tfrProgressivo),
+    'tfr.rivalutazione': '',
+    'tfr.impostaRiv': '',
+    'tfr.quotaAnno': '',
+    'tfr.tfrAFondi': '',
+    'tfr.anticipiSaldo': '',
+    'totali.competenze': safeAmount(payslip.competenze),
+    'totali.trattenute': safeAmount(monthlyDeductions),
+    'totali.arrotondamento': signedAmount(payslip.arrotondamento),
+    'totali.nettoDelMese': safeAmount(payslip.netto),
+    'comunicazioni.riga1': fundNotice,
+    'comunicazioni.riga2': notes[0] ?? '',
+    'comunicazioni.riga3': notes[1] ?? (payslip.workerType === 'occasional' || payslip.workerType === 'sports'
+      ? `Progressivo annuo compensi: ${safeAmount(payslip.annualCumulativeAfter)} EUR.`
+      : ''),
+    'pagamento.banca': optionalText(worker.nomeBanca),
+    'pagamento.iban': optionalText(worker.iban),
+    'pagamento.dettagli': bankCoordinates,
+    'footer.notaSinistra': 'Prospetto paga elaborato sulla base dei dati disponibili.',
+    'footer.notaDestra': `ID: PAY-${payslip.year}-${String(payslip.month).padStart(2, '0')}-${worker.codiceDipendente || worker.id}`,
+  }
 }
 
-export function createPayslipPdf(
+function drawAddressCover(document: PDFDocumentType, regular: PDFFont, bold: PDFFont, worker: WorkerProfile, company: CompanyProfile) {
+  const page = document.insertPage(0, [layout.meta.pageWidth, layout.meta.pageHeight])
+  page.drawText(safePdfText(company.ragioneSociale || 'Datore di lavoro'), {
+    x: 25,
+    y: layout.meta.pageHeight - 55,
+    size: 10,
+    font: bold,
+  })
+  const senderAddress = [company.indirizzo, [company.cap, company.comune, company.provincia].filter(Boolean).join(' ')]
+    .filter((line): line is string => Boolean(line))
+  senderAddress.forEach((line, index) => page.drawText(safePdfText(line), {
+    x: 25,
+    y: layout.meta.pageHeight - 72 - index * 12,
+    size: 8,
+    font: regular,
+  }))
+  const recipient = [
+    `${worker.cognome} ${worker.nome}`,
+    worker.indirizzo,
+    [worker.cap, worker.comune, worker.provincia].filter(Boolean).join(' '),
+  ].filter((line): line is string => Boolean(line))
+  recipient.forEach((line, index) => page.drawText(safePdfText(line), {
+    x: 300,
+    y: 410 - index * 14,
+    size: index === 0 ? 10 : 8,
+    font: index === 0 ? bold : regular,
+  }))
+}
+
+export async function createPayslipPdf(
   payslip: PayslipResult,
   worker: WorkerProfile,
   company: CompanyProfile,
   attendance: AttendanceInput = {},
 ) {
-  const document = new jsPDF({ format: 'a4', unit: 'mm', compress: true })
-  let pageNumber = 1
-  if (company.frontespizioIndirizzo) {
-    drawAddressCover(document, worker, company)
-    document.addPage('a4', 'portrait')
-    pageNumber = 2
-  }
-  drawBody(document, payslip, worker, company, attendance, pageNumber)
-  return document
+  const { PDFDocument, StandardFonts } = await import('pdf-lib')
+  const response = await fetch(templateUrl)
+  if (!response.ok) throw new Error(`Impossibile caricare il template cedolino (${response.status}).`)
+  const document = await PDFDocument.load(await response.arrayBuffer())
+  if (document.getPageCount() !== 1) throw new Error('Il template cedolino deve contenere una sola pagina.')
+
+  const regular = await document.embedFont(StandardFonts.Helvetica)
+  const bold = await document.embedFont(StandardFonts.HelveticaBold)
+  const includeCover = Boolean(company.frontespizioIndirizzo)
+  if (includeCover) drawAddressCover(document, regular, bold, worker, company)
+  const page = document.getPage(includeCover ? 1 : 0)
+  const fieldValues: Record<string, string> = createFieldValues(payslip, worker, company, attendance, includeCover ? 2 : 1)
+
+  Object.entries(layout.fields).forEach(([key, field]) => {
+    drawField(page, regular, bold, field, fieldValues[key] ?? '')
+  })
+  drawTable(page, regular, bold, payslip, worker, attendance)
+  drawRateiRows(page, regular, bold, payslip)
+  return document.save()
 }
 
-export function downloadPayslipPdf(
+function downloadBytes(bytes: Uint8Array, fileName: string) {
+  const blob = new Blob([Uint8Array.from(bytes).buffer], { type: 'application/pdf' })
+  const url = URL.createObjectURL(blob)
+  const link = window.document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export async function downloadPayslipPdf(
   payslip: PayslipResult,
   worker: WorkerProfile,
   company: CompanyProfile,
   attendance: AttendanceInput = {},
 ) {
   const name = `${worker.cognome}_${worker.nome}`.replace(/\s+/g, '_')
-  createPayslipPdf(payslip, worker, company, attendance).save(`Cedolino_${payslip.year}-${String(payslip.month).padStart(2, '0')}_${name}.pdf`)
+  const bytes = await createPayslipPdf(payslip, worker, company, attendance)
+  downloadBytes(bytes, `Cedolino_${payslip.year}-${String(payslip.month).padStart(2, '0')}_${name}.pdf`)
 }
 
-export function payslipPdfToBase64(
+export async function payslipPdfToBase64(
   payslip: PayslipResult,
   worker: WorkerProfile,
   company: CompanyProfile,
   attendance: AttendanceInput = {},
 ) {
-  const dataUri = createPayslipPdf(payslip, worker, company, attendance).output('datauristring')
-  return dataUri.slice(dataUri.indexOf(',') + 1)
+  const bytes = await createPayslipPdf(payslip, worker, company, attendance)
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+  }
+  return btoa(binary)
 }

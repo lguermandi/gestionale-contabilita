@@ -144,6 +144,17 @@ export function ReportsPage() {
             </p>
             )}
           </div>
+          {reports.quadratura.registrazioniNonQuadrate.length > 0 && (
+            <p className="border-t border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800" role="alert">
+              Prima nota: {reports.quadratura.registrazioniNonQuadrate.length} registrazioni non quadrate.
+              {' '}{reports.quadratura.registrazioniNonQuadrate.slice(0, 3).map(({ data, differenza }) => (
+                `${data || 'Data non valida'} (Dare − Avere: ${balanceAmount(differenza)})`
+              )).join('; ')}
+              {reports.quadratura.registrazioniNonQuadrate.length > 3
+                ? `; altre ${reports.quadratura.registrazioniNonQuadrate.length - 3}`
+                : ''}
+            </p>
+          )}
           {previousStatus === 'loading' && <p className="border-t border-stone-200 px-5 py-3 text-xs text-stone-500">Caricamento confronto {year - 1}…</p>}
           {previousStatus === 'error' && (
             <p className="border-t border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900" role="status">

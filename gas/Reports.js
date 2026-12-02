@@ -15,6 +15,43 @@ function parseTransactions_(rows) {
   let transactionId = '';
   let relatedDocumentType = '';
   let relatedDocumentId = '';
+  let transactionDate = '';
+
+  const finishTransaction = () => {
+    if (!entries.length) return;
+
+    const difference = Number((runningDare - runningAvere).toFixed(2));
+    if (difference !== 0) {
+      console.warn('Trovata una registrazione contabile non quadrata (' + difference.toFixed(2) + ').');
+    }
+
+    let id = transactionId || `TX-${transactionDate}-${String(counter).padStart(3, '0')}`;
+    if (transactionIds.has(id)) {
+      id = `TX-${transactionDate}-${String(counter).padStart(3, '0')}`;
+      while (transactionIds.has(id)) {
+        id += '-1';
+      }
+    }
+    transactionIds.add(id);
+    transactions.push({
+      id: id,
+      data: transactionDate,
+      totale: Number(runningDare.toFixed(2)),
+      movimenti: entries,
+      ...(relatedDocumentType && relatedDocumentId
+        ? { relatedDocumentType: relatedDocumentType, relatedDocumentId: relatedDocumentId }
+        : {})
+    });
+
+    entries = [];
+    runningDare = 0;
+    runningAvere = 0;
+    transactionId = '';
+    relatedDocumentType = '';
+    relatedDocumentId = '';
+    transactionDate = '';
+    counter += 1;
+  };
 
   rows.forEach(row => {
     const dare = Number(row[5]) || 0;
@@ -24,11 +61,18 @@ function parseTransactions_(rows) {
     }
 
     const date = formatTransactionDate_(row[0]);
+    const rowId = sanitizeString_(row[1]);
+    const startsNewTransaction = entries.length > 0 && rowId && transactionId && rowId !== transactionId;
+    if (startsNewTransaction) finishTransaction();
+
     if (entries.length === 0) {
-      transactionId = sanitizeString_(row[1]);
+      transactionId = rowId;
       relatedDocumentType = documentTypeColumn >= 0 ? sanitizeString_(row[documentTypeColumn]) : '';
       relatedDocumentId = documentIdColumn >= 0 ? sanitizeString_(row[documentIdColumn]) : '';
+      transactionDate = date;
     }
+    if (!date) console.warn('Data non valida o assente in colonna A della prima nota.');
+
     entries.push({
       conto: sanitizeString_(row[2]),
       descrizione: sanitizeString_(row[3]),
@@ -40,36 +84,11 @@ function parseTransactions_(rows) {
     runningDare += dare;
     runningAvere += avere;
     if (Math.abs(runningDare - runningAvere) < 0.01 && runningDare > 0) {
-      let id = transactionId || `TX-${date}-${String(counter).padStart(3, '0')}`;
-      if (transactionIds.has(id)) {
-        id = `TX-${date}-${String(counter).padStart(3, '0')}`;
-        while (transactionIds.has(id)) {
-          id += '-1';
-        }
-      }
-      transactionIds.add(id);
-      transactions.push({
-        id: id,
-        data: date,
-        totale: Number(runningDare.toFixed(2)),
-        movimenti: entries,
-        ...(relatedDocumentType && relatedDocumentId
-          ? { relatedDocumentType: relatedDocumentType, relatedDocumentId: relatedDocumentId }
-          : {})
-      });
-      entries = [];
-      runningDare = 0;
-      runningAvere = 0;
-      transactionId = '';
-      relatedDocumentType = '';
-      relatedDocumentId = '';
-      counter += 1;
+      finishTransaction();
     }
   });
 
-  if (entries.length > 0) {
-    console.warn('Trovate righe contabili non bilanciate alla fine del foglio.');
-  }
+  finishTransaction();
 
   return transactions;
 }
@@ -226,7 +245,7 @@ function formatTransactionDate_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
-  return value ? String(value).trim().split('T')[0] : '';
+  return normalizeLedgerDate_(value);
 }
 
 function sanitizeString_(value) {

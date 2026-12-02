@@ -68,7 +68,12 @@ describe('motore contabile', () => {
     expect(reports.contoEconomico).toMatchObject({ ricavi: 100, costi: 30, utile: 70 })
     expect(reports.statoPatrimoniale.totaleAttivita).toBe(70)
     expect(reports.statoPatrimoniale.totalePassivita).toBe(70)
-    expect(reports.quadratura).toEqual({ dare: 130, avere: 130, differenza: 0 })
+    expect(reports.quadratura).toEqual({
+      dare: 130,
+      avere: 130,
+      differenza: 0,
+      registrazioniNonQuadrate: [],
+    })
     expect(reports.liquidita).toEqual([
       { data: '2026-01-01', saldo: 100, variazione: 100 },
       { data: '2026-01-02', saldo: 70, variazione: -30 },
@@ -318,6 +323,38 @@ describe('motore contabile', () => {
     }])
 
     expect(reports.quadratura.differenza).toBe(0.02)
+    expect(reports.quadratura.registrazioniNonQuadrate).toEqual([
+      { id: 'unbalanced', data: '2026-01-01', differenza: 0.02 },
+    ])
     expect(reports.statoPatrimoniale.totaleAttivita - reports.statoPatrimoniale.totalePassivita).toBeCloseTo(0.02, 10)
+  })
+
+  it('segnala registrazioni non quadrate anche quando gli sbilanci si compensano nel totale', () => {
+    const reports = buildAccountingReportsForYear([
+      {
+        id: 'debit-surplus',
+        data: '2025-01-01',
+        totale: 100,
+        movimenti: [
+          { conto: 'Banca', descrizione: '', gestione: '', dare: 100, avere: 0 },
+          { conto: 'Ricavi', descrizione: '', gestione: 'Tipica', dare: 0, avere: 99.98 },
+        ],
+      },
+      {
+        id: 'credit-surplus',
+        data: '2025-01-02',
+        totale: 99.98,
+        movimenti: [
+          { conto: 'Costi', descrizione: '', gestione: 'Tipica', dare: 99.98, avere: 0 },
+          { conto: 'Banca', descrizione: '', gestione: '', dare: 0, avere: 100 },
+        ],
+      },
+    ], 2025)
+
+    expect(reports.quadratura.differenza).toBe(0)
+    expect(reports.quadratura.registrazioniNonQuadrate).toEqual([
+      { id: 'debit-surplus', data: '2025-01-01', differenza: 0.02 },
+      { id: 'credit-surplus', data: '2025-01-02', differenza: -0.02 },
+    ])
   })
 })

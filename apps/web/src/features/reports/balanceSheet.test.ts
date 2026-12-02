@@ -90,6 +90,14 @@ describe('classificazione dello stato patrimoniale', () => {
     ])
   })
 
+  it('corregge il refuso del conto risconto attivo solo nell’etichetta esposta', () => {
+    const report = buildBalanceSheetSections([{ conto: 'risconto atttivo', saldo: 24.5 }], [])
+
+    expect(report.activity[2].subsections[0].rows).toEqual([
+      { conto: 'risconto attivo', corrente: 24.5, precedente: 0 },
+    ])
+  })
+
   it('riclassifica gli accrual con saldo invertito senza esporre passività negative', () => {
     const report = buildBalanceSheetSections([
       { conto: 'rateo passivo', saldo: 25 },

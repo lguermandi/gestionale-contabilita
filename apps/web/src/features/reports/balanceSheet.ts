@@ -65,7 +65,7 @@ export function buildBalanceSheetSections(currentRows: BalanceRow[], previousRow
     }
     destinations.forEach((destination) => {
       result[destination.side][destination.section].subsections[destination.subsection].rows.push({
-        conto,
+        conto: displayAccountName(conto),
         corrente: toDisplayAmount(destination.current, destination.side),
         precedente: toDisplayAmount(destination.previous, destination.side),
       })
@@ -127,6 +127,10 @@ function classifyAccount(conto: string, saldo: number): { side: 'activity' | 'li
 function toDisplayAmount(saldo: number, side: 'activity' | 'liability') {
   const amount = side === 'activity' ? saldo : -saldo
   return amount === 0 ? 0 : amount
+}
+
+function displayAccountName(conto: string) {
+  return conto.replace(/\brisconto\s+atttivo\b/i, (value) => value.replace(/atttivo/i, 'attivo'))
 }
 
 function normalizeAccountName(name: string) {

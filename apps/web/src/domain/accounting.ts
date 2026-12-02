@@ -38,6 +38,7 @@ export interface AccountingReports {
     dare: number
     avere: number
     differenza: number
+    registrazioniNonQuadrate: Array<{ id: string; data: string; differenza: number }>
   }
   saldi: AccountBalance[]
   contoEconomico: {
@@ -234,6 +235,13 @@ export function buildAccountingReportsForYear(transactions: LedgerTransaction[],
     }
   })
 
+  report.quadratura.registrazioniNonQuadrate = transactions.flatMap((transaction) => {
+    const transactionYear = Number(transaction.data.slice(0, 4))
+    if (!Number.isInteger(transactionYear) || transactionYear > year) return []
+    const difference = transactionDifference(transaction)
+    return difference === 0 ? [] : [{ id: transaction.id, data: transaction.data, differenza: fromCents(difference) }]
+  })
+
   return report
 }
 
@@ -386,6 +394,7 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
   const incomeByAccount = new Map<string, { gestioni: Set<string>; saldo: number }>()
   const dailyCashChanges = new Map<string, number>()
   const managements = new Set<string>()
+  const unbalancedTransactions: Array<{ id: string; data: string; differenza: number }> = []
 
   openingBalances.forEach(({ conto, saldo }) => {
     if (!conto || !Number.isFinite(saldo) || saldo === 0) return
@@ -398,12 +407,16 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
   })
 
   transactions.forEach((transaction) => {
+    let transactionDare = 0
+    let transactionAvere = 0
     transaction.movimenti.forEach((movement) => {
       const accountName = movement.conto.trim()
       if (!accountName) return
 
       const debit = toCents(movement.dare)
       const credit = toCents(movement.avere)
+      transactionDare += debit
+      transactionAvere += credit
       const account = accounts.get(accountName) ?? { dare: 0, avere: 0 }
       account.dare += debit
       account.avere += credit
@@ -427,6 +440,13 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
         )
       }
     })
+    if (transactionDare !== transactionAvere) {
+      unbalancedTransactions.push({
+        id: transaction.id,
+        data: transaction.data,
+        differenza: fromCents(transactionDare - transactionAvere),
+      })
+    }
   })
 
   const saldi = [...accounts.entries()]
@@ -487,6 +507,7 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
       dare: fromCents(totalDebitCents),
       avere: fromCents(totalCreditCents),
       differenza: fromCents(totalDebitCents - totalCreditCents),
+      registrazioniNonQuadrate: unbalancedTransactions,
     },
     saldi,
     contoEconomico: {
@@ -505,6 +526,18 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
     conti: saldi.map((account) => account.conto),
     gestioni: [...managements].sort((left, right) => left.localeCompare(right, 'it')),
   }
+}
+
+function transactionDifference(transaction: LedgerTransaction) {
+  const totals = transaction.movimenti.reduce(
+    (result, movement) => {
+      result.dare += toCents(movement.dare)
+      result.avere += toCents(movement.avere)
+      return result
+    },
+    { dare: 0, avere: 0 },
+  )
+  return totals.dare - totals.avere
 }
 
 function normalizeAccountName(name: string) {

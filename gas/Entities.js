@@ -552,13 +552,29 @@ function normalizeLedgerDate_(value) {
     return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
   const text = String(value || '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
-  const italianDate = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (italianDate) {
-    return italianDate[3] + '-' + italianDate[2].padStart(2, '0')
-      + '-' + italianDate[1].padStart(2, '0');
+  if (!text) return '';
+
+  const serial = typeof value === 'number' ? value : /^\d{5,6}(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
+  if (Number.isFinite(serial) && serial > 0) {
+    const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000);
+    return formatLedgerDateParts_(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
   }
+
+  const isoDate = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (isoDate) return formatLedgerDateParts_(Number(isoDate[1]), Number(isoDate[2]), Number(isoDate[3]));
+
+  const italianDate = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s.*)?$/);
+  if (italianDate) return formatLedgerDateParts_(Number(italianDate[3]), Number(italianDate[2]), Number(italianDate[1]));
+
   return '';
+}
+
+function formatLedgerDateParts_(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return '';
+  return String(year).padStart(4, '0') + '-'
+    + String(month).padStart(2, '0') + '-'
+    + String(day).padStart(2, '0');
 }
 
 function getOrCreateEntityMovementsSpreadsheet_(entity, folder, indexSheet) {

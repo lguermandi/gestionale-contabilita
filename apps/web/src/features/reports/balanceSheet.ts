@@ -6,6 +6,10 @@ export type BalanceSection = { code: string; title: string; subsections: Balance
 export type BalanceSheetSections = { activity: BalanceSection[]; liability: BalanceSection[] }
 export type BalanceRow = { conto: string; saldo: number }
 
+export function shouldShowSubsectionTotals(section: BalanceSection) {
+  return section.title !== 'Patrimonio netto'
+}
+
 const sectionSchema = {
   activity: [
     { code: 'A)', title: 'Immobilizzazioni', subsections: [

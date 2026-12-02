@@ -164,7 +164,7 @@ export function buildInvoiceAccountingPosting(invoice: IssuedInvoice): LedgerMov
 
 const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const fromCents = (amount: number) => Number((amount / 100).toFixed(2))
-const CASH_ACCOUNT = /(cassa|banca|liquidit|conto corrente|cash|portafoglio|denaro)/i
+const CASH_ACCOUNT = /(cassa|banca|liquidit|conto corrente|cash|portafoglio|denaro|chiave.*macc.*coffee)/i
 const EQUITY_ACCOUNT = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile\s+(?:d['’]?esercizio|di esercizio)|perdita\s+(?:d['’]?esercizio|di esercizio)|risultato\s+(?:d['’]?esercizio|esercizio)|titolare/i
 
 export function isCashAccount(accountName: string) {

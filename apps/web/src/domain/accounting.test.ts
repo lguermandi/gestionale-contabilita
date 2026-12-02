@@ -80,6 +80,17 @@ describe('motore contabile', () => {
     ])
   })
 
+  it('include la chiave della macchina coffee nella liquidità', () => {
+    expect(calculateCashBalance({
+      saldi: [{
+        conto: 'Chiave macc. coffee cApp',
+        totale_dare: 1.49,
+        totale_avere: 0,
+        saldo: 1.49,
+      }],
+    })).toBe(1.49)
+  })
+
   it('mantiene capitale e riserve nello stato patrimoniale anche se hanno una gestione', () => {
     const reports = buildAccountingReports([{
       id: 'opening-equity',
@@ -179,7 +190,7 @@ describe('motore contabile', () => {
     )
   })
 
-  it('esclude i conti di beni che contengono riferimenti a macchine per il caffè', () => {
+  it('classifica la chiave coffee come disponibilità liquida', () => {
     const reports = buildAccountingReports([{
       id: 'equipment',
       data: '2026-01-01',
@@ -190,7 +201,7 @@ describe('motore contabile', () => {
       ],
     }])
 
-    expect(calculateCashBalance(reports)).toBe(0)
+    expect(calculateCashBalance(reports)).toBe(125)
   })
 
   it('chiude il risultato dell’anno precedente quando viene trasferito a riserva', () => {

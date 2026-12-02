@@ -2,7 +2,7 @@ import { Fragment, useMemo, useRef, useState } from 'react'
 import { buildAccountingReportsForYear } from '../../domain/accounting'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
-import { buildBalanceSheetSections, type BalanceAccountRow, type BalanceSection, type BalanceRow } from './balanceSheet'
+import { buildBalanceSheetSections, shouldShowSubsectionTotals, type BalanceAccountRow, type BalanceSection, type BalanceRow } from './balanceSheet'
 import { buildCashFlowStatement, type CashFlowSection, type CashFlowStatement } from './cashFlow'
 import { buildIncomeStatement, type IncomeStatement, type IncomeStatementSection } from './incomeStatement'
 import { ReportExportActions, type ReportExportData } from './ReportExport'
@@ -526,7 +526,7 @@ function BalanceSectionsRows({
                   <td className="px-3 py-2 text-right tabular-nums text-stone-500">{previousReady ? balanceAmount(row.precedente) : '—'}</td>
                 </tr>
               ))}
-                  {subsection.rows.length > 0 && subsection.title && (
+                  {shouldShowSubsectionTotals(section) && subsection.rows.length > 0 && subsection.title && (
                     <tr className="h-9 border-b border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-600">
                       <td className="px-5 py-2">Totale {subsection.title.toLowerCase()}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{balanceAmount(sumRows(subsection.rows, 'corrente'))}</td>
@@ -573,7 +573,7 @@ function createReportExportData(
         section.subsections.forEach((subsection) => {
           if (subsection.code || subsection.title) rows.push([`${subsection.code} ${subsection.title}`.trim(), '', ''])
           subsection.rows.forEach((row) => rows.push([row.conto, balanceAmount(row.corrente), previousReady ? balanceAmount(row.precedente) : '—']))
-          if (subsection.rows.length > 0 && subsection.title) {
+          if (shouldShowSubsectionTotals(section) && subsection.rows.length > 0 && subsection.title) {
             rows.push([
               `Totale ${subsection.title.toLowerCase()}`,
               balanceAmount(sumRows(subsection.rows, 'corrente')),
@@ -698,7 +698,7 @@ function BalanceSide({
                       <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-500">{previousReady ? balanceAmount(row.precedente) : '—'}</td>
                     </tr>
                   ))}
-                  {subsection.rows.length > 0 && subsection.title && (
+                  {shouldShowSubsectionTotals(section) && subsection.rows.length > 0 && subsection.title && (
                     <tr className="h-9 border-b border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-600">
                       <td className="px-4 py-2 sm:px-5">Totale {subsection.title.toLowerCase()}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{balanceAmount(sumRows(subsection.rows, 'corrente'))}</td>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildBalanceSheetSections } from './balanceSheet'
+import { buildBalanceSheetSections, shouldShowSubsectionTotals } from './balanceSheet'
 
 function findAccount(sections: ReturnType<typeof buildBalanceSheetSections>['activity'], conto: string) {
   return sections.flatMap((section) => section.subsections).flatMap((subsection) => subsection.rows).find((row) => row.conto === conto)
@@ -55,8 +55,11 @@ describe('classificazione dello stato patrimoniale', () => {
     expect(findAccount(report.liability, 'ETF')).toMatchObject({ corrente: 195 })
     expect(report.activity[1].subsections[0].rows[0].conto).toBe('Crediti v/altri')
     expect(report.activity[1].subsections[1].rows[0].conto).toBe('Banca Intesa')
-    expect(report.activity[0].subsections[0].rows).toContainEqual(
+    expect(report.activity[0].subsections[0].rows).not.toContainEqual(
       expect.objectContaining({ conto: 'Chiave macc. coffee cApp' }),
+    )
+    expect(report.activity[1].subsections[1].rows).toContainEqual(
+      expect.objectContaining({ conto: 'Chiave macc. coffee cApp', corrente: 0.3 }),
     )
     expect(findAccount(report.activity, 'Portafoglio')).toBeDefined()
     expect(findAccount(report.activity, 'Denaro in cassa Rastignano')).toBeDefined()
@@ -96,6 +99,16 @@ describe('classificazione dello stato patrimoniale', () => {
     expect(report.activity[2].subsections[0].rows).toEqual([
       { conto: 'risconto attivo', corrente: 24.5, precedente: 0 },
     ])
+  })
+
+  it('nasconde i subtotali delle sottovoci del patrimonio netto', () => {
+    const report = buildBalanceSheetSections([
+      { conto: 'Capitale sociale', saldo: -1000 },
+      { conto: 'Riserva legale', saldo: -100 },
+    ], [])
+
+    expect(shouldShowSubsectionTotals(report.liability[0])).toBe(false)
+    expect(shouldShowSubsectionTotals(report.liability[2])).toBe(true)
   })
 
   it('riclassifica gli accrual con saldo invertito senza esporre passività negative', () => {

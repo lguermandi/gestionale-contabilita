@@ -87,7 +87,7 @@ export function HistoricalAnalysisPage() {
             <Metric label="Entrate" value={euroPrecise.format(latest.income)} note={`Esercizio ${latest.year}`} />
             <Metric label="Uscite" value={euroPrecise.format(latest.expenses)} note={`Esercizio ${latest.year}`} />
             <Metric label="Risparmio netto" value={euroPrecise.format(latest.result)} note={latest.savingRate === null ? 'Nessuna entrata nell’esercizio' : `Tasso di risparmio ${latest.savingRate.toFixed(1)}%`} />
-            <Metric label="Patrimonio netto stimato" value={euroPrecise.format(latest.netWorth)} note="Attività meno debiti rilevati dai conti" />
+            <Metric label="Patrimonio netto" value={euroPrecise.format(latest.netWorth)} note={`Esercizio ${latest.year}`} />
           </div>
 
           <div className="mt-6 grid gap-6 xl:grid-cols-2">
@@ -135,7 +135,7 @@ export function HistoricalAnalysisPage() {
                     <Legend verticalAlign="top" height={36} />
                     <Line type="stepAfter" dataKey="assets" name="Attività" stroke="#059669" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
                     <Line type="stepAfter" dataKey="debts" name="Debiti" stroke="#e87962" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
-                    <Line type="stepAfter" dataKey="netWorth" name="Patrimonio netto stimato" stroke="#5965e8" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
+                    <Line type="stepAfter" dataKey="netWorth" name="Patrimonio netto" stroke="#5965e8" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -155,7 +155,7 @@ export function HistoricalAnalysisPage() {
               </div>
             </ChartPanel>
           </div>
-          <p className="mt-4 text-xs leading-5 text-stone-500">I grafici patrimoniali mostrano i saldi a fine giornata, riportati anche quando non ci sono movimenti. Il patrimonio netto è una stima: sottrae i debiti riconosciuti dai nomi dei conti alle attività.</p>
+          <p className="mt-4 text-xs leading-5 text-stone-500">I grafici patrimoniali mostrano i saldi a fine giornata, riportati anche quando non ci sono movimenti. Il patrimonio netto annuale coincide con il patrimonio netto esposto nello Stato Patrimoniale.</p>
         </>
       )}
       {!latest && (

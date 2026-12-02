@@ -75,14 +75,40 @@ describe('conto economico civilistico gestionale', () => {
     const costs = statement.sections.find(({ code }) => code === 'B')
     const financial = statement.sections.find(({ code }) => code === 'C')
 
-    expect(production?.items).toEqual([])
-    expect(costs?.items.find(({ code }) => code === '14')?.total).toBe(-2470.94)
-    expect(costs?.total).toBe(-2470.94)
+    expect(production?.items.find(({ code }) => code === '5')?.rows).toMatchObject([
+      { conto: 'vacanze e viaggi', importo: 84.31, side: 'positive' },
+    ])
+    expect(costs?.items.find(({ code }) => code === '14')?.total).toBe(2555.25)
+    expect(costs?.total).toBe(2555.25)
     expect(financial?.items.find(({ code }) => code === '16')?.rows).toMatchObject([
       { conto: 'entrate diverse', importo: 30, side: 'positive' },
     ])
-    expect(statement.productionValue).toBe(0)
-    expect(statement.productionCosts).toBe(2470.94)
+    expect(statement.productionValue).toBe(84.31)
+    expect(statement.productionCosts).toBe(2555.25)
+    expect(statement.operatingResult).toBe(-2470.94)
     expect(statement.financialResult).toBe(30)
+  })
+
+  it('consolida accrediti e addebiti dello stesso conto nel costo netto positivo', () => {
+    const statement = buildIncomeStatement([
+      { conto: 'caffetteria', gestione: 'Tipica', ricavi: 0, costi: 92.75, saldo: -92.75 },
+      { conto: 'caffetteria', gestione: 'Tipica', ricavi: 8.4, costi: 0, saldo: 8.4 },
+    ])
+    const costRows = statement.sections.find(({ code }) => code === 'B')?.items.flatMap(({ rows }) => rows) ?? []
+
+    expect(costRows).toEqual([{ conto: 'caffetteria', importo: 84.35, side: 'negative' }])
+    expect(statement.productionCosts).toBe(84.35)
+    expect(statement.operatingResult).toBe(-84.35)
+  })
+
+  it('mostra i costi in positivo e calcola A meno B', () => {
+    const statement = buildIncomeStatement([
+      { conto: 'Ricavi vendite', gestione: 'Tipica', ricavi: 2068.55, costi: 0, saldo: 2068.55 },
+      { conto: 'Costi servizi', gestione: 'Tipica', ricavi: 0, costi: 2133.69, saldo: -2133.69 },
+    ])
+
+    expect(statement.sections.find(({ code }) => code === 'B')?.total).toBe(2133.69)
+    expect(statement.productionCosts).toBe(2133.69)
+    expect(statement.operatingResult).toBe(-65.14)
   })
 })

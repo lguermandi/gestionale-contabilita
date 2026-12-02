@@ -68,8 +68,8 @@ export function DashboardPage() {
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Accedi a GAS dalla barra superiore per caricare i dati dell’esercizio.</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Liquidità" value={calculateCashBalance(reports)} note="Saldo progressivo dei conti di cassa e banca" />
-        <Metric label="Attività" value={reports.statoPatrimoniale.totaleAttivita} note="Saldi patrimoniali in Dare" />
-        <Metric label="Ricavi" value={reports.contoEconomico.ricavi} note="Conti economici con gestione valorizzata" />
+        <Metric label="Attività" value={reports.statoPatrimoniale.totaleAttivita} note="Saldo netto delle attività patrimoniali" />
+        <Metric label="Ricavi" value={reports.contoEconomico.ricavi} note="Ricavi e proventi netti dell’esercizio" />
         <Metric label="Risultato" value={reports.contoEconomico.utile} note="Ricavi meno costi dell’esercizio" />
       </div>
 

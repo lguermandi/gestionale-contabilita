@@ -73,14 +73,9 @@ type ItemCode = (typeof itemSchema)[number]['code'] | '20'
 export function buildIncomeStatement(rows: MonthlyIncomeLine[]): IncomeStatement {
   const amounts = new Map<string, IncomeStatementRow[]>()
 
-  rows.forEach((row) => {
+  aggregateIncomeRows(rows).forEach((row) => {
     if (row.ricavi > 0) {
-      const positiveItem = classifyAccount(row.conto, 'positive', row.gestione)
-      if (row.costi > 0 && positiveItem === '5') {
-        addRow(row, 'positive', row.ricavi, classifyAccount(row.conto, 'negative'), amounts)
-      } else {
-        addRow(row, 'positive', row.ricavi, positiveItem, amounts)
-      }
+      addRow(row, 'positive', row.ricavi, classifyAccount(row.conto, 'positive', row.gestione), amounts)
     }
     if (row.costi > 0) addRow(row, 'negative', row.costi, classifyAccount(row.conto, 'negative'), amounts)
   })
@@ -92,7 +87,8 @@ export function buildIncomeStatement(rows: MonthlyIncomeLine[]): IncomeStatement
         const key = `${section.code}:${item.code}`
         const itemRows = amounts.get(key) ?? []
         const total = itemRows.reduce((sum, row) => sum + (row.side === 'positive' ? row.importo : -row.importo), 0)
-        return { code: item.code, title: item.title, rows: itemRows, total: roundAmount(total) }
+        const displayTotal = section.code === 'B' ? Math.abs(total) : total
+        return { code: item.code, title: item.title, rows: itemRows, total: roundAmount(displayTotal) }
       })
       .filter((item) => item.rows.length > 0)
     const total = roundAmount(items.reduce((sum, item) => sum + item.total, 0))
@@ -101,7 +97,7 @@ export function buildIncomeStatement(rows: MonthlyIncomeLine[]): IncomeStatement
 
   const byCode = new Map(sectionData.map((section) => [section.code, section.total]))
   const productionValue = byCode.get('A') ?? 0
-  const productionCosts = Math.abs(byCode.get('B') ?? 0)
+  const productionCosts = byCode.get('B') ?? 0
   const operatingResult = roundAmount(productionValue - productionCosts)
   const financialResult = byCode.get('C') ?? 0
   const adjustmentsResult = byCode.get('D') ?? 0
@@ -121,6 +117,24 @@ export function buildIncomeStatement(rows: MonthlyIncomeLine[]): IncomeStatement
     incomeTaxes,
     netResult: roundAmount(preTaxResult + incomeTaxes),
   }
+}
+
+function aggregateIncomeRows(rows: MonthlyIncomeLine[]) {
+  const accounts = new Map<string, { saldo: number; gestioni: Set<string> }>()
+  rows.forEach((row) => {
+    const account = accounts.get(row.conto) ?? { saldo: 0, gestioni: new Set<string>() }
+    account.saldo += Math.round((row.costi - row.ricavi + Number.EPSILON) * 100)
+    if (row.gestione.trim()) account.gestioni.add(row.gestione.trim())
+    accounts.set(row.conto, account)
+  })
+
+  return [...accounts.entries()].map(([conto, account]) => ({
+    conto,
+    gestione: account.gestioni.size === 1 ? [...account.gestioni][0] : '',
+    ricavi: Math.max(-account.saldo, 0) / 100,
+    costi: Math.max(account.saldo, 0) / 100,
+    saldo: -account.saldo / 100,
+  }))
 }
 
 function addRow(

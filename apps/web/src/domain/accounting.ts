@@ -34,6 +34,11 @@ export interface MonthlyIncomeLine {
 }
 
 export interface AccountingReports {
+  quadratura: {
+    dare: number
+    avere: number
+    differenza: number
+  }
   saldi: AccountBalance[]
   contoEconomico: {
     righe: MonthlyIncomeLine[]
@@ -159,9 +164,11 @@ export function buildInvoiceAccountingPosting(invoice: IssuedInvoice): LedgerMov
 const toCents = (amount: number) => Math.round((amount + Number.EPSILON) * 100)
 const fromCents = (amount: number) => Number((amount / 100).toFixed(2))
 const CASH_ACCOUNT = /(cassa|banca|liquidit|conto corrente|cash|portafoglio|denaro)/i
-const EQUITY_ACCOUNT = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile|perdita|risultato d['’]esercizio|titolare/i
+const EQUITY_ACCOUNT = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile\s+(?:d['’]?esercizio|di esercizio)|perdita\s+(?:d['’]?esercizio|di esercizio)|risultato\s+(?:d['’]?esercizio|esercizio)|titolare/i
 
 export function isCashAccount(accountName: string) {
+  const name = normalizeAccountName(accountName)
+  if (/portafoglio/.test(name) && /titoli|azion|etf|fondi|obbligaz|investiment/.test(name)) return false
   return CASH_ACCOUNT.test(accountName)
 }
 
@@ -173,7 +180,34 @@ export function calculateCashBalance(report: Pick<AccountingReports, 'saldi'>) {
 }
 
 export function isEquityAccount(accountName: string) {
-  return EQUITY_ACCOUNT.test(accountName)
+  return EQUITY_ACCOUNT.test(normalizeAccountName(accountName))
+}
+
+export function getBalanceAccountSide(accountName: string, balance: number): 'asset' | 'liability' {
+  const name = normalizeAccountName(accountName)
+  if (isEquityAccount(accountName)) return 'liability'
+  if (/fond[oi].*(rischi|oneri|imposte|tasse)|f\.?\s*do.*(rischi|oneri|imposte|tasse)|rischi|oneri|accantonament/.test(name)) {
+    return balance <= 0 ? 'liability' : 'asset'
+  }
+  if (/immobilizzazioni finanziarie|\bazion(?:i|e)\b|\betf\b|fond[oi]|titoli|obbligaz|partecipaz/.test(name)) {
+    return balance < 0 ? 'liability' : 'asset'
+  }
+  if (/immobil|terren|fabbric|impiant|macchin|attrezz|autovett|automez|arred|brevet|marchi|software|altri beni|chiave/.test(name)) {
+    return 'asset'
+  }
+  if (/rate[io]|riscont[io]/.test(name)) {
+    if (/attiv[oi]/.test(name)) return balance < 0 ? 'liability' : 'asset'
+    if (/passiv[oi]/.test(name)) return balance > 0 ? 'asset' : 'liability'
+    return balance < 0 ? 'liability' : 'asset'
+  }
+  if (isCashAccount(accountName)) return balance < 0 ? 'liability' : 'asset'
+  if (/carta|debit|mutu|finanziament|fornitor|iva a debito/.test(name)) {
+    return balance <= 0 ? 'liability' : 'asset'
+  }
+  if (/credit|client|tribut|erario|depositi|anticipi|ritenute subite/.test(name)) {
+    return balance < 0 ? 'liability' : 'asset'
+  }
+  return balance < 0 ? 'liability' : 'asset'
 }
 
 export function buildAccountingReportsForYear(transactions: LedgerTransaction[], year: number): AccountingReports {
@@ -205,6 +239,8 @@ export function buildAccountingReportsForYear(transactions: LedgerTransaction[],
 
 export function buildMonthlyIncomeSeries(transactions: LedgerTransaction[], year: number): MonthlyIncome[] {
   const months = Array.from({ length: 12 }, (_, index) => ({ mese: index + 1, ricavi: 0, costi: 0 }))
+  const annualByAccount = new Map<string, number>()
+  const monthlyByAccount = new Map<string, Map<number, number>>()
 
   transactions.forEach((transaction) => {
     if (Number(transaction.data.slice(0, 4)) !== year) return
@@ -212,10 +248,20 @@ export function buildMonthlyIncomeSeries(transactions: LedgerTransaction[], year
     if (monthIndex < 0 || monthIndex >= months.length) return
 
     transaction.movimenti.forEach((movement) => {
-      if (!movement.gestione.trim() || EQUITY_ACCOUNT.test(movement.conto)) return
+      const accountName = movement.conto.trim()
+      if (!movement.gestione.trim() || isEquityAccount(accountName)) return
       const net = toCents(movement.dare) - toCents(movement.avere)
-      if (net > 0) months[monthIndex].costi += net
-      else months[monthIndex].ricavi -= net
+      annualByAccount.set(accountName, (annualByAccount.get(accountName) ?? 0) + net)
+      const monthly = monthlyByAccount.get(accountName) ?? new Map<number, number>()
+      monthly.set(monthIndex, (monthly.get(monthIndex) ?? 0) + net)
+      monthlyByAccount.set(accountName, monthly)
+    })
+  })
+
+  annualByAccount.forEach((annualBalance, accountName) => {
+    monthlyByAccount.get(accountName)?.forEach((monthlyBalance, monthIndex) => {
+      if (annualBalance < 0) months[monthIndex].ricavi -= monthlyBalance
+      else months[monthIndex].costi += monthlyBalance
     })
   })
 
@@ -336,18 +382,19 @@ export function validateTransaction(transaction: Pick<LedgerTransaction, 'data' 
 
 export function buildAccountingReports(transactions: LedgerTransaction[], openingBalances: BalanceOpening[] = []): AccountingReports {
   const accounts = new Map<string, { dare: number; avere: number }>()
-  const managementByAccount = new Map<string, string>()
-  const incomeByAccount = new Map<string, { gestione: string; ricavi: number; costi: number }>()
+  const patrimonialBalances = new Map<string, number>()
+  const incomeByAccount = new Map<string, { gestioni: Set<string>; saldo: number }>()
   const dailyCashChanges = new Map<string, number>()
   const managements = new Set<string>()
 
   openingBalances.forEach(({ conto, saldo }) => {
     if (!conto || !Number.isFinite(saldo) || saldo === 0) return
     const amount = toCents(saldo)
-    accounts.set(conto, {
-      dare: Math.max(amount, 0),
-      avere: Math.max(-amount, 0),
-    })
+    const account = accounts.get(conto) ?? { dare: 0, avere: 0 }
+    account.dare += Math.max(amount, 0)
+    account.avere += Math.max(-amount, 0)
+    accounts.set(conto, account)
+    patrimonialBalances.set(conto, (patrimonialBalances.get(conto) ?? 0) + amount)
   })
 
   transactions.forEach((transaction) => {
@@ -364,13 +411,13 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
 
       if (movement.gestione.trim() && !isEquityAccount(accountName)) {
         const management = movement.gestione.trim()
-        managementByAccount.set(accountName, management)
         managements.add(management)
-        const income = incomeByAccount.get(accountName) ?? { gestione: management, ricavi: 0, costi: 0 }
-        const net = debit - credit
-        if (net > 0) income.costi += net
-        else income.ricavi -= net
+        const income = incomeByAccount.get(accountName) ?? { gestioni: new Set<string>(), saldo: 0 }
+        income.gestioni.add(management)
+        income.saldo += debit - credit
         incomeByAccount.set(accountName, income)
+      } else {
+        patrimonialBalances.set(accountName, (patrimonialBalances.get(accountName) ?? 0) + debit - credit)
       }
 
       if (isCashAccount(accountName)) {
@@ -394,21 +441,31 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
   const righe = [...incomeByAccount.entries()]
     .map(([conto, income]) => ({
       conto,
-      gestione: income.gestione,
-      ricavi: fromCents(income.ricavi),
-      costi: fromCents(income.costi),
-      saldo: fromCents(income.ricavi - income.costi),
+      gestione: income.gestioni.size === 1 ? [...income.gestioni][0] : '',
+      ricavi: fromCents(Math.max(-income.saldo, 0)),
+      costi: fromCents(Math.max(income.saldo, 0)),
+      saldo: fromCents(-income.saldo),
     }))
     .sort((left, right) => left.conto.localeCompare(right.conto, 'it'))
   const ricaviCents = righe.reduce((sum, line) => sum + toCents(line.ricavi), 0)
   const costiCents = righe.reduce((sum, line) => sum + toCents(line.costi), 0)
   const utileCents = ricaviCents - costiCents
 
-  const patrimoniali = saldi.filter((account) => !managementByAccount.has(account.conto) && account.saldo !== 0)
-  const attivita = patrimoniali.filter((account) => !isEquityAccount(account.conto) && account.saldo > 0)
-  const passivita = patrimoniali
-    .filter((account) => isEquityAccount(account.conto) || account.saldo < 0)
-    .map((account) => ({ conto: account.conto, saldo: -account.saldo }))
+  const attivita: AccountBalance[] = []
+  const passivita: Array<{ conto: string; saldo: number }> = []
+  patrimonialBalances.forEach((balance, conto) => {
+    if (balance === 0) return
+    if (getBalanceAccountSide(conto, fromCents(balance)) === 'asset') {
+      attivita.push({
+        conto,
+        totale_dare: fromCents(Math.max(balance, 0)),
+        totale_avere: fromCents(Math.max(-balance, 0)),
+        saldo: fromCents(balance),
+      })
+    } else {
+      passivita.push({ conto, saldo: fromCents(-balance) })
+    }
+  })
   if (utileCents !== 0) {
     const resultAccount = passivita.find((account) => /risultato d['’]esercizio/i.test(account.conto))
     if (resultAccount) resultAccount.saldo = fromCents(toCents(resultAccount.saldo) + utileCents)
@@ -423,7 +480,14 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
       return { data, saldo: fromCents(runningCash), variazione: fromCents(change) }
     })
 
+  const totalDebitCents = [...accounts.values()].reduce((total, account) => total + account.dare, 0)
+  const totalCreditCents = [...accounts.values()].reduce((total, account) => total + account.avere, 0)
   return {
+    quadratura: {
+      dare: fromCents(totalDebitCents),
+      avere: fromCents(totalCreditCents),
+      differenza: fromCents(totalDebitCents - totalCreditCents),
+    },
     saldi,
     contoEconomico: {
       righe,
@@ -441,4 +505,8 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
     conti: saldi.map((account) => account.conto),
     gestioni: [...managements].sort((left, right) => left.localeCompare(right, 'it')),
   }
+}
+
+function normalizeAccountName(name: string) {
+  return name.toLocaleLowerCase('it').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 }

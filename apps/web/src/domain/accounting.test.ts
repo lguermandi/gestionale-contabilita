@@ -68,6 +68,7 @@ describe('motore contabile', () => {
     expect(reports.contoEconomico).toMatchObject({ ricavi: 100, costi: 30, utile: 70 })
     expect(reports.statoPatrimoniale.totaleAttivita).toBe(70)
     expect(reports.statoPatrimoniale.totalePassivita).toBe(70)
+    expect(reports.quadratura).toEqual({ dare: 130, avere: 130, differenza: 0 })
     expect(reports.liquidita).toEqual([
       { data: '2026-01-01', saldo: 100, variazione: 100 },
       { data: '2026-01-02', saldo: 70, variazione: -30 },
@@ -155,6 +156,24 @@ describe('motore contabile', () => {
     expect(calculateCashBalance(reports)).toBe(50)
   })
 
+  it('non confonde un portafoglio titoli con la liquidità', () => {
+    const reports = buildAccountingReports([{
+      id: 'securities-wallet',
+      data: '2026-01-01',
+      totale: 1050,
+      movimenti: [
+        { conto: 'Portafoglio', descrizione: '', gestione: '', dare: 50, avere: 0 },
+        { conto: 'Portafoglio titoli', descrizione: '', gestione: '', dare: 1000, avere: 0 },
+        { conto: 'Capitale sociale', descrizione: '', gestione: '', dare: 0, avere: 1050 },
+      ],
+    }])
+
+    expect(calculateCashBalance(reports)).toBe(50)
+    expect(reports.statoPatrimoniale.attivita).toContainEqual(
+      expect.objectContaining({ conto: 'Portafoglio titoli', saldo: 1000 }),
+    )
+  })
+
   it('esclude i conti di beni che contengono riferimenti a macchine per il caffè', () => {
     const reports = buildAccountingReports([{
       id: 'equipment',
@@ -217,5 +236,88 @@ describe('motore contabile', () => {
     expect(series).toHaveLength(12)
     expect(series[0]).toEqual({ mese: 1, ricavi: 100, costi: 30 })
     expect(series[1]).toEqual({ mese: 2, ricavi: 0, costi: 0 })
+  })
+
+  it('netta i movimenti dello stesso conto e mantiene quadratura in presenza di rimborsi', () => {
+    const transactionsWithRefund: LedgerTransaction[] = [
+      {
+        id: 'coffee-cost',
+        data: '2026-01-01',
+        totale: 92.75,
+        movimenti: [
+          { conto: 'caffetteria', descrizione: '', gestione: 'Tipica', dare: 92.75, avere: 0 },
+          { conto: 'Banca', descrizione: '', gestione: '', dare: 0, avere: 92.75 },
+        ],
+      },
+      {
+        id: 'coffee-refund',
+        data: '2026-01-02',
+        totale: 8.4,
+        movimenti: [
+          { conto: 'Banca', descrizione: '', gestione: '', dare: 8.4, avere: 0 },
+          { conto: 'caffetteria', descrizione: '', gestione: 'Tipica', dare: 0, avere: 8.4 },
+        ],
+      },
+      {
+        id: 'income',
+        data: '2026-01-03',
+        totale: 120,
+        movimenti: [
+          { conto: 'Banca', descrizione: '', gestione: '', dare: 120, avere: 0 },
+          { conto: 'Ricavi vendite', descrizione: '', gestione: 'Tipica', dare: 0, avere: 120 },
+        ],
+      },
+    ]
+    const reports = buildAccountingReports(transactionsWithRefund)
+
+    expect(reports.contoEconomico).toMatchObject({ ricavi: 120, costi: 84.35, utile: 35.65 })
+    expect(reports.contoEconomico.righe).toContainEqual(expect.objectContaining({
+      conto: 'caffetteria',
+      ricavi: 0,
+      costi: 84.35,
+    }))
+    expect(reports.statoPatrimoniale.totaleAttivita).toBe(35.65)
+    expect(reports.statoPatrimoniale.totalePassivita).toBe(35.65)
+    expect(reports.quadratura.differenza).toBe(0)
+    expect(buildMonthlyIncomeSeries(transactionsWithRefund, 2026)[0]).toEqual({
+      mese: 1,
+      ricavi: 120,
+      costi: 84.35,
+    })
+  })
+
+  it('conserva i saldi patrimoniali non gestionali dello stesso conto economico', () => {
+    const report = buildAccountingReports([{
+      id: 'mixed-posting',
+      data: '2026-01-01',
+      totale: 175,
+      movimenti: [
+        { conto: 'Banca', descrizione: '', gestione: '', dare: 100, avere: 0 },
+        { conto: 'Spese', descrizione: '', gestione: 'Tipica', dare: 50, avere: 0 },
+        { conto: 'Spese', descrizione: '', gestione: '', dare: 25, avere: 0 },
+        { conto: 'Ricavi vendite', descrizione: '', gestione: 'Tipica', dare: 0, avere: 175 },
+      ],
+    }])
+
+    expect(report.contoEconomico).toMatchObject({ ricavi: 175, costi: 50, utile: 125 })
+    expect(report.statoPatrimoniale.attivita).toContainEqual(expect.objectContaining({ conto: 'Banca', saldo: 100 }))
+    expect(report.statoPatrimoniale.attivita).toContainEqual(expect.objectContaining({ conto: 'Spese', saldo: 25 }))
+    expect(report.statoPatrimoniale.totaleAttivita).toBe(125)
+    expect(report.statoPatrimoniale.totalePassivita).toBe(125)
+  })
+
+  it('riporta lo sbilancio effettivo senza creare scritture di quadratura artificiali', () => {
+    const reports = buildAccountingReports([{
+      id: 'unbalanced',
+      data: '2026-01-01',
+      totale: 100,
+      movimenti: [
+        { conto: 'Banca', descrizione: '', gestione: '', dare: 100, avere: 0 },
+        { conto: 'Ricavi vendite', descrizione: '', gestione: 'Tipica', dare: 0, avere: 99.98 },
+      ],
+    }])
+
+    expect(reports.quadratura.differenza).toBe(0.02)
+    expect(reports.statoPatrimoniale.totaleAttivita - reports.statoPatrimoniale.totalePassivita).toBeCloseTo(0.02, 10)
   })
 })

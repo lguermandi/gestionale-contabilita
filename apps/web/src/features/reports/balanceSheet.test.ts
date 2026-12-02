@@ -6,7 +6,7 @@ function findAccount(sections: ReturnType<typeof buildBalanceSheetSections>['act
 }
 
 describe('classificazione dello stato patrimoniale', () => {
-  it('mantiene riserve, utili e debiti tra le fonti anche con saldo Dare', () => {
+  it('mantiene patrimonio netto nelle fonti e riclassifica in attivo i debiti con saldo Dare', () => {
     const report = buildBalanceSheetSections([
       { conto: 'Capitale sociale', saldo: -1000 },
       { conto: 'Altre riserve', saldo: 438.01 },
@@ -19,22 +19,22 @@ describe('classificazione dello stato patrimoniale', () => {
     expect(report.liability[0].subsections[0].rows[0]).toMatchObject({ conto: 'Capitale sociale', corrente: 1000 })
     expect(findAccount(report.activity, 'Altre riserve')).toBeUndefined()
     expect(findAccount(report.activity, "Utile d'esercizio")).toBeUndefined()
-    expect(findAccount(report.activity, 'Debiti tributari')).toBeUndefined()
+    expect(findAccount(report.activity, 'Debiti tributari')).toMatchObject({ corrente: 0.42 })
     expect(report.liability[0].subsections[3].rows[0]).toMatchObject({ conto: 'Altre riserve', corrente: -438.01 })
     expect(report.liability[0].subsections[1].rows[0]).toMatchObject({ conto: 'Riserve legali', corrente: 300 })
     expect(report.liability[0].subsections[2].rows[0]).toMatchObject({ conto: 'Riserve statutarie', corrente: 200 })
     expect(report.liability[0].subsections[4].rows[0]).toMatchObject({ conto: "Utile d'esercizio", corrente: -882.73 })
-    expect(report.liability[2].subsections[1].rows[0]).toMatchObject({ conto: 'Debiti tributari', corrente: -0.42 })
+    expect(report.liability[2].subsections[1].rows).toEqual([])
   })
 
-  it('mantiene le banche tra le disponibilità liquide e il confronto nel lato corretto', () => {
+  it('riclassifica gli scoperti bancari tra i debiti e mantiene il confronto storico', () => {
     const report = buildBalanceSheetSections(
       [{ conto: 'Banca BBVA', saldo: -1557.44 }],
       [{ conto: 'Banca BBVA', saldo: 466.68 }],
     )
 
-    expect(findAccount(report.activity, 'Banca BBVA')).toMatchObject({ corrente: -1557.44, precedente: 466.68 })
-    expect(findAccount(report.liability, 'Banca BBVA')).toBeUndefined()
+    expect(findAccount(report.activity, 'Banca BBVA')).toMatchObject({ corrente: 0, precedente: 466.68 })
+    expect(findAccount(report.liability, 'Banca BBVA')).toMatchObject({ corrente: 1557.44, precedente: 0 })
   })
 
   it('colloca beni, investimenti finanziari, fondi e liquidità nelle rispettive voci', () => {
@@ -51,7 +51,8 @@ describe('classificazione dello stato patrimoniale', () => {
     ], [])
 
     expect(report.activity[0].subsections[0].rows[0].conto).toBe('Altri beni')
-    expect(findAccount(report.activity, 'ETF')).toMatchObject({ corrente: -195 })
+    expect(findAccount(report.activity, 'ETF')).toBeUndefined()
+    expect(findAccount(report.liability, 'ETF')).toMatchObject({ corrente: 195 })
     expect(report.activity[1].subsections[0].rows[0].conto).toBe('Crediti v/altri')
     expect(report.activity[1].subsections[1].rows[0].conto).toBe('Banca Intesa')
     expect(report.activity[0].subsections[0].rows).toContainEqual(
@@ -87,5 +88,31 @@ describe('classificazione dello stato patrimoniale', () => {
       { conto: 'rateo passivo', corrente: 2, precedente: 0 },
       { conto: 'risconto passivo', corrente: 200, precedente: 0 },
     ])
+  })
+
+  it('riclassifica gli accrual con saldo invertito senza esporre passività negative', () => {
+    const report = buildBalanceSheetSections([
+      { conto: 'rateo passivo', saldo: 25 },
+      { conto: 'risconto attivo', saldo: -10 },
+    ], [])
+
+    expect(findAccount(report.activity, 'rateo passivo')).toMatchObject({ corrente: 25 })
+    expect(findAccount(report.liability, 'risconto attivo')).toMatchObject({ corrente: 10 })
+  })
+
+  it('mantiene la quadratura esatta dopo la riclassificazione delle poste a segno invertito', () => {
+    const report = buildBalanceSheetSections([
+      { conto: 'Banca', saldo: 1000 },
+      { conto: 'Banca BBVA', saldo: -200 },
+      { conto: 'Immobilizzazioni materiali', saldo: -100 },
+      { conto: 'Debiti v/fornitori', saldo: -500 },
+      { conto: 'Capitale sociale', saldo: -200 },
+    ], [])
+    const sum = (sections: ReturnType<typeof buildBalanceSheetSections>['activity']) =>
+      sections.flatMap((section) => section.subsections).flatMap((subsection) => subsection.rows)
+        .reduce((total, row) => total + row.corrente, 0)
+
+    expect(sum(report.activity)).toBe(900)
+    expect(sum(report.liability)).toBe(900)
   })
 })

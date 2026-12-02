@@ -136,7 +136,12 @@ export function ReportsPage() {
             {!hasBalanceRows ? 'Nessun saldo patrimoniale da esporre' : Math.abs(totalActivity - totalLiability) < 0.01 ? 'Stato Patrimoniale quadrato' : 'Stato Patrimoniale da verificare'}
             </p>
             {hasBalanceRows && Math.abs(totalActivity - totalLiability) >= 0.01 && (
-            <p className="text-sm text-rose-700">Differenza: {balanceAmount(totalActivity - totalLiability)}</p>
+            <p className="text-sm text-rose-700">
+              Differenza: {balanceAmount(totalActivity - totalLiability)}
+              {reports.quadratura.differenza !== 0
+                ? ` · Dare − Avere in prima nota: ${balanceAmount(reports.quadratura.differenza)}`
+                : ' · Le registrazioni risultano quadrate: verificare classificazione e saldi patrimoniali.'}
+            </p>
             )}
           </div>
           {previousStatus === 'loading' && <p className="border-t border-stone-200 px-5 py-3 text-xs text-stone-500">Caricamento confronto {year - 1}…</p>}
@@ -331,7 +336,7 @@ function ScalarIncomeStatement({ statement }: { statement: IncomeStatement }) {
                 {item.rows.map((row) => (
                   <tr key={`${row.conto}:${row.side}`} className="border-b border-dotted border-stone-200 hover:bg-stone-50">
                     <td className="px-5 py-2 text-stone-700">{row.conto}</td>
-                    <td className="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-700">{euro.format(row.side === 'positive' ? row.importo : -row.importo)}</td>
+                    <td className="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-700">{euro.format(row.importo)}</td>
                   </tr>
                 ))}
                 <tr className="h-9 border-b border-stone-200 bg-stone-50/70 text-xs font-semibold text-stone-600">
@@ -403,7 +408,7 @@ function IncomeStatementSide({ title, sections, side }: { title: string; section
 function SummaryRows({ statement }: { statement: IncomeStatement }) {
   const rows = [
     { label: 'A) Valore della produzione', value: statement.productionValue, emphasis: false },
-    { label: 'B) Costi della produzione', value: -statement.productionCosts, emphasis: false },
+    { label: 'B) Costi della produzione', value: statement.productionCosts, emphasis: false },
     { label: 'Differenza tra valore e costi della produzione (A - B)', value: statement.operatingResult, emphasis: true },
     { label: 'C) Proventi e oneri finanziari', value: statement.financialResult, emphasis: false },
     { label: 'D) Rettifiche di valore di attività e passività finanziarie', value: statement.adjustmentsResult, emphasis: false },
@@ -585,14 +590,14 @@ function createReportExportData(
       rows.push([`${section.code}) ${section.title}`, ''])
       section.items.forEach((item) => {
         rows.push([`${item.code ? `${item.code}. ` : ''}${item.title}`, ''])
-        item.rows.forEach((row) => rows.push([row.conto, euro.format(row.side === 'positive' ? row.importo : -row.importo)]))
+        item.rows.forEach((row) => rows.push([row.conto, euro.format(row.importo)]))
         rows.push([`Totale ${item.title.toLowerCase()}`, euro.format(item.total)])
       })
       rows.push([`Totale ${section.code}`, euro.format(section.total)])
     })
     rows.push(
       ['A) Valore della produzione', euro.format(statement.productionValue)],
-      ['B) Costi della produzione', euro.format(-statement.productionCosts)],
+      ['B) Costi della produzione', euro.format(statement.productionCosts)],
       ['Differenza tra valore e costi della produzione (A - B)', euro.format(statement.operatingResult)],
       ['C) Proventi e oneri finanziari', euro.format(statement.financialResult)],
       ['D) Rettifiche di valore di attività e passività finanziarie', euro.format(statement.adjustmentsResult)],
@@ -724,5 +729,6 @@ function signedBalanceRows(assets: BalanceRow[], liabilities: BalanceRow[]): Bal
 }
 
 function sumRows(rows: BalanceAccountRow[], key: 'corrente' | 'precedente') {
-  return Math.round(rows.reduce((sum, row) => sum + row[key], 0) * 100) / 100
+  const cents = rows.reduce((sum, row) => sum + Math.round((row[key] + Number.EPSILON) * 100), 0)
+  return cents / 100
 }

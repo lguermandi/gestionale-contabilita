@@ -1,4 +1,4 @@
-import { buildAccountingReportsForYear, isCashAccount, isEquityAccount, type LedgerTransaction } from '../../domain/accounting'
+import { buildAccountingReportsForYear, getBalanceAccountSide, isCashAccount, isEquityAccount, type LedgerTransaction } from '../../domain/accounting'
 
 export interface HistoricalStatistics {
   year: number
@@ -39,6 +39,9 @@ export function buildHistoricalStatistics(
     const debts = reports.statoPatrimoniale.passivita
       .filter(({ conto }) => !isEquityAccount(conto))
       .reduce((total, account) => total + account.saldo, 0)
+    const netWorth = reports.statoPatrimoniale.passivita
+      .filter(({ conto }) => isEquityAccount(conto))
+      .reduce((total, account) => total + account.saldo, 0)
 
     return {
       year,
@@ -48,7 +51,7 @@ export function buildHistoricalStatistics(
       savingRate: income > 0 ? reports.contoEconomico.utile / income * 100 : null,
       assets,
       debts,
-      netWorth: assets - debts,
+      netWorth,
       liquidity: reports.saldi
         .filter(({ conto }) => isCashAccount(conto))
         .reduce((total, account) => total + account.saldo, 0),
@@ -64,20 +67,12 @@ export function buildDailyPositionStatistics(
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
   const endDate = throughYear < today.getFullYear() ? `${throughYear}-12-31` : todayKey
   const transactionsByDate = new Map<string, LedgerTransaction[]>()
-  const managementAccounts = new Set<string>()
 
   transactions.forEach((transaction) => {
     if (!isValidDateKey(transaction.data) || transaction.data > endDate) return
     const datedTransactions = transactionsByDate.get(transaction.data) ?? []
     datedTransactions.push(transaction)
     transactionsByDate.set(transaction.data, datedTransactions)
-
-    transaction.movimenti.forEach((movement) => {
-      const accountName = movement.conto.trim()
-      if (accountName && movement.gestione.trim() && !isEquityAccount(accountName)) {
-        managementAccounts.add(accountName)
-      }
-    })
   })
 
   const dates = [...transactionsByDate.keys()].sort()
@@ -85,6 +80,7 @@ export function buildDailyPositionStatistics(
   if (!firstDate || firstDate.slice(0, 4) > String(throughYear)) return []
 
   const balances = new Map<string, number>()
+  const cashBalances = new Map<string, number>()
   const statistics: DailyPositionStatistics[] = []
   const endTime = Date.parse(`${endDate}T00:00:00.000Z`)
   for (let time = Date.parse(`${firstDate}T00:00:00.000Z`); time <= endTime; time += 24 * 60 * 60 * 1000) {
@@ -95,7 +91,10 @@ export function buildDailyPositionStatistics(
         if (!accountName) return
         const debit = Math.round((movement.dare + Number.EPSILON) * 100)
         const credit = Math.round((movement.avere + Number.EPSILON) * 100)
-        balances.set(accountName, (balances.get(accountName) ?? 0) + debit - credit)
+        const net = debit - credit
+        if (isCashAccount(accountName)) cashBalances.set(accountName, (cashBalances.get(accountName) ?? 0) + net)
+        if (movement.gestione.trim() && !isEquityAccount(accountName)) return
+        balances.set(accountName, (balances.get(accountName) ?? 0) + net)
       })
     })
 
@@ -103,11 +102,11 @@ export function buildDailyPositionStatistics(
     let debtsCents = 0
     let liquidityCents = 0
     balances.forEach((balance, accountName) => {
-      if (isCashAccount(accountName)) liquidityCents += balance
-      if (managementAccounts.has(accountName) || isEquityAccount(accountName)) return
-      if (balance > 0) assetsCents += balance
+      if (isEquityAccount(accountName)) return
+      if (getBalanceAccountSide(accountName, balance / 100) === 'asset') assetsCents += balance
       else debtsCents -= balance
     })
+    cashBalances.forEach((balance) => { liquidityCents += balance })
 
     statistics.push({
       date,

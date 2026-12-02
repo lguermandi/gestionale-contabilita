@@ -1,4 +1,4 @@
-import { isCashAccount } from '../../domain/accounting'
+import { getBalanceAccountSide, isCashAccount, isEquityAccount } from '../../domain/accounting'
 
 export type BalanceAccountRow = { conto: string; corrente: number; precedente: number }
 export type BalanceSubsection = { code: string; title: string; rows: BalanceAccountRow[] }
@@ -91,38 +91,37 @@ function classifyAccount(conto: string, saldo: number): { side: 'activity' | 'li
   const name = normalizeAccountName(conto)
   const liability = (section: number, subsection: number) => ({ side: 'liability' as const, section, subsection })
   const activity = (section: number, subsection: number) => ({ side: 'activity' as const, section, subsection })
-  const equity = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile|perdita|risultato d'esercizio|titolare/.test(name)
+  const accountSide = getBalanceAccountSide(conto, saldo)
 
-  if (equity) {
+  if (isEquityAccount(conto)) {
     if (/riserv[ae]\s+legal[ei]/.test(name)) return liability(0, 1)
     if (/riserv[ae]\s+statutari[ae]/.test(name)) return liability(0, 2)
     if (/capitale|cap\.\s*sociale/.test(name)) return liability(0, 0)
     if (/utile|perdita|risultato d'esercizio/.test(name)) return liability(0, 4)
     return liability(0, 3)
   }
-  if (/fond[oi].*(rischi|oneri|imposte|tasse)|f\.?\s*do.*(rischi|oneri|imposte|tasse)|rischi|oneri|accantonament/.test(name)) return liability(1, 0)
-  if (/titoli? di debito pubblico/.test(name)) return activity(0, 1)
-  if (/rate[io]|riscont[io]/.test(name)) {
-    if (/attiv[oi]/.test(name)) return saldo > 0 ? activity(2, 0) : liability(3, 0)
-    if (/passiv[oi]/.test(name)) return liability(3, 0)
-    return saldo > 0 ? activity(2, 0) : liability(3, 0)
+  if (/fond[oi].*(rischi|oneri|imposte|tasse)|f\.?\s*do.*(rischi|oneri|imposte|tasse)|rischi|oneri|accantonament/.test(name)) {
+    return accountSide === 'liability' ? liability(1, 0) : activity(1, 0)
   }
+  if (/immobilizzazioni finanziarie|\bazion(?:i|e)\b|\betf\b|fond[oi]|titoli|obbligaz|partecipaz/.test(name)) {
+    return accountSide === 'asset' ? activity(0, 1) : liability(2, 1)
+  }
+  if (/rate[io]|riscont[io]/.test(name)) {
+    if (accountSide === 'asset') return activity(2, 0)
+    return liability(3, 0)
+  }
+  if (isCashAccount(conto)) return accountSide === 'asset' ? activity(1, 1) : liability(2, 1)
   if (/carta|debit|mutu|finanziament|fornitor|iva a debito/.test(name)) {
+    if (accountSide === 'asset') return activity(1, 0)
     return liability(2, /lungo termine|mutu|finanziament/.test(name) ? 0 : 1)
   }
-  if (/azion|etf|fondi|titoli|obbligaz|partecipaz|immobilizzazioni finanziarie/.test(name)) {
-    return activity(0, 1)
-  }
-  if (isCashAccount(conto)) {
-    return activity(1, 1)
-  }
-  if (/immobil|terren|fabbric|impiant|macchin|attrezz|autovett|automez|arred|brevet|marchi|software|altri beni|chiave/.test(name)) {
-    return saldo > 0 ? activity(0, 0) : liability(2, 1)
+  if (/immobil|terren|fabbric|impiant|macchin|attrezz|autovett|automez|arred|brevet|marchi|software|beni strumentali|altri beni|chiave/.test(name)) {
+    return activity(0, 0)
   }
   if (/credit|client|tribut|erario|depositi|anticipi|ritenute subite/.test(name)) {
-    return saldo > 0 ? activity(1, 0) : liability(2, 1)
+    return accountSide === 'asset' ? activity(1, 0) : liability(2, 1)
   }
-  return saldo > 0 ? activity(1, 0) : liability(2, 1)
+  return accountSide === 'asset' ? activity(1, 0) : liability(2, 1)
 }
 
 function toDisplayAmount(saldo: number, side: 'activity' | 'liability') {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { LedgerTransaction } from '../../domain/accounting'
+import { buildAccountingReportsForYear, buildMonthlyIncomeSeries, type LedgerTransaction } from '../../domain/accounting'
+import { buildIncomeStatement } from '../reports/incomeStatement'
 import { buildDailyPositionStatistics, buildHistoricalStatistics } from './historicalStatistics'
 
 const transactions: LedgerTransaction[] = [
@@ -103,5 +104,27 @@ describe('statistiche storiche', () => {
       liquidity: 11000,
     })
     expect(daily.at(-1)?.date).toBe('2025-12-31')
+  })
+
+  it('allinea il risultato annuale tra CE, motore contabile e analisi storica', () => {
+    const report = buildAccountingReportsForYear(transactions, 2025)
+    const statement = buildIncomeStatement(report.contoEconomico.righe)
+    const historical = buildHistoricalStatistics(transactions, 2025).at(-1)
+    const monthly = buildMonthlyIncomeSeries(transactions, 2025)
+    const statementRows = statement.sections.flatMap((section) => section.items.flatMap((item) => item.rows))
+
+    expect(statement.netResult).toBe(report.contoEconomico.utile)
+    expect(statementRows.filter(({ side }) => side === 'positive').reduce((total, row) => total + row.importo, 0))
+      .toBe(report.contoEconomico.ricavi)
+    expect(statementRows.filter(({ side }) => side === 'negative').reduce((total, row) => total + row.importo, 0))
+      .toBe(report.contoEconomico.costi)
+    expect(historical).toMatchObject({
+      income: monthly.reduce((total, month) => total + month.ricavi, 0),
+      expenses: monthly.reduce((total, month) => total + month.costi, 0),
+      result: statement.netResult,
+      netWorth: report.statoPatrimoniale.passivita
+        .filter(({ conto }) => /capitale|patrimonio netto|riserv|risultato d['’]?esercizio/i.test(conto))
+        .reduce((total, account) => total + account.saldo, 0),
+    })
   })
 })

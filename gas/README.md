@@ -146,6 +146,23 @@ Il controllo invia un solo messaggio per entità, scadenza e anno mentre questa
 è nella finestra configurata. Le scadenze segnate come pagate vengono escluse.
 Importi e date sono stime e vanno verificati prima del versamento.
 
+### Importazione Excel BG2026
+
+`aggiornaDatiDaExcel` usa l'ID del file sorgente configurato in `Config.js`.
+Puoi installare un trigger basato sul tempo, ad esempio ogni 5 o 10 minuti:
+se il file non è cambiato dall'ultima importazione completata e il foglio
+convertito in cache è ancora valido, l'esecuzione termina senza creare o
+eliminare file. Quando il sorgente cambia, viene creata una nuova conversione
+Google Sheets; la conversione precedente viene eliminata definitivamente solo
+dopo la lettura e l'aggiornamento riusciti. Gli errori vengono registrati e
+rilanciati; la nuova copia viene eliminata in caso di errore.
+
+Per saltare il controllo delle modifiche, richiama
+`aggiornaDatiDaExcel({ force: true })`. Per eliminare dal cestino le conversioni
+temporanee `Temp_Bilancio_Convertito` più vecchie di 24 ore, esegui
+`cleanupOldBg2026TempFiles` manualmente o installa per essa un trigger
+giornaliero.
+
 I fogli annuali esistenti restano l'entità privata; le registrazioni aziendali
 sono salvate in fogli separati `AZIENDA_<anno>`, creati al primo inserimento.
 Le fatture emesse sono registrate nel foglio `Fatture` con numero progressivo

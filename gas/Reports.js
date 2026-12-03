@@ -251,3 +251,142 @@ function formatTransactionDate_(value) {
 function sanitizeString_(value) {
   return String(value || '').trim().replace(/[\x00-\x1F\x7F]/g, '').slice(0, 200);
 }
+
+function auditPrivateAccountingTransactions_(transactions, accountMappings) {
+  const anomalies = [];
+  const managementTotals = {};
+  const totals = { costs: 0, revenues: 0 };
+  const mappings = accountMappings || {};
+
+  (transactions || []).forEach(transaction => {
+    let dare = 0;
+    let avere = 0;
+    transaction.movimenti.forEach(movement => {
+      dare += accountingAuditCents_(movement.dare);
+      avere += accountingAuditCents_(movement.avere);
+    });
+    const difference = dare - avere;
+    if (difference !== 0) {
+      anomalies.push({
+        type: 'quadratura',
+        data: transaction.data || '',
+        riferimento: transaction.id || '',
+        descrizione: transaction.movimenti.map(movement => movement.descrizione)
+          .filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join('; '),
+        differenza: difference
+      });
+    }
+
+    transaction.movimenti.forEach(movement => {
+      const account = String(movement.conto || '').trim();
+      const normalizedAccount = normalizeAccountingAuditAccount_(account);
+      const mapping = mappings[normalizedAccount];
+      const mappingType = mapping ? normalizeAccountingAuditType_(mapping.tipo) : '';
+      const isMappedEconomic = mappingType === 'cost' || mappingType === 'revenue';
+      const isEquity = /capitale|cap\.\s*sociale|patrimonio netto|riserv|utile\s+(?:d['’]?esercizio|di esercizio)|perdita\s+(?:d['’]?esercizio|di esercizio)|risultato\s+(?:d['’]?esercizio|esercizio)|titolare/.test(normalizedAccount);
+      const hasEconomicName = isPrivateEconomicAccountName_(normalizedAccount);
+      const management = String(movement.gestione || '').trim();
+      if (isEquity || (!isMappedEconomic && !hasEconomicName && !management)) return;
+
+      const debit = accountingAuditCents_(movement.dare);
+      const credit = accountingAuditCents_(movement.avere);
+      const costs = mappingType === 'revenue' ? 0
+        : mappingType === 'cost' || hasEconomicName && !isMappedEconomic
+          ? debit - credit : debit;
+      const revenues = mappingType === 'cost' ? 0
+        : mappingType === 'revenue' || hasEconomicName && !isMappedEconomic
+          ? credit - debit : credit;
+      totals.costs += costs;
+      totals.revenues += revenues;
+
+      let mappingError = '';
+      if (isMappedEconomic && !String(mapping.gestione || '').trim()) {
+        mappingError = 'Gestione contabile non configurata per il conto "' + account + '".';
+      } else if (isMappedEconomic && management.toLowerCase() !== String(mapping.gestione).trim().toLowerCase()) {
+        mappingError = 'Gestione "' + (management || '(vuota)') + '" non corrispondente alla mappatura "' +
+          String(mapping.gestione).trim() + '" per il conto "' + account + '".';
+      }
+
+      if (!management || mappingError) {
+        anomalies.push({
+          type: 'gestione',
+          data: transaction.data || '',
+          riferimento: transaction.id || '',
+          descrizione: [account, movement.descrizione].filter(Boolean).join(' - '),
+          importo: Math.abs(debit) + Math.abs(credit),
+          problema: mappingError || 'Valore economico senza gestione contabile.'
+        });
+        return;
+      }
+
+      const key = management.toLowerCase();
+      if (!managementTotals[key]) {
+        managementTotals[key] = { gestione: management, costs: 0, revenues: 0 };
+      }
+      managementTotals[key].costs += costs;
+      managementTotals[key].revenues += revenues;
+    });
+  });
+
+  const summedManagementTotals = Object.keys(managementTotals).reduce((sum, key) => {
+    sum.costs += managementTotals[key].costs;
+    sum.revenues += managementTotals[key].revenues;
+    return sum;
+  }, { costs: 0, revenues: 0 });
+  if (summedManagementTotals.costs !== totals.costs || summedManagementTotals.revenues !== totals.revenues) {
+    anomalies.push({
+      type: 'totali-gestioni',
+      costi: summedManagementTotals.costs - totals.costs,
+      ricavi: summedManagementTotals.revenues - totals.revenues,
+      totaleGestito: summedManagementTotals.revenues - summedManagementTotals.costs,
+      totaleEconomico: totals.revenues - totals.costs
+    });
+  }
+
+  return {
+    anomalies: anomalies,
+    totals: totals,
+    managementTotals: Object.keys(managementTotals).map(key => managementTotals[key])
+  };
+}
+
+function buildPrivateAccountingMappings_(sheet) {
+  const mappings = {};
+  if (!sheet || sheet.getLastRow() < 2) return mappings;
+  const rows = sheet.getDataRange().getValues();
+  const headers = rows[0].map(value => String(value || '').trim().toLowerCase());
+  const accountIndex = headers.indexOf('descrizione');
+  const typeIndex = headers.indexOf('tipo');
+  const managementIndex = headers.indexOf('gestione');
+  if (accountIndex < 0 || typeIndex < 0 || managementIndex < 0) return mappings;
+  rows.slice(1).forEach(row => {
+    const account = String(row[accountIndex] || '').trim();
+    const type = normalizeAccountingAuditType_(row[typeIndex]);
+    if (!account || (type !== 'cost' && type !== 'revenue')) return;
+    mappings[normalizeAccountingAuditAccount_(account)] = {
+      tipo: type,
+      gestione: String(row[managementIndex] || '').trim()
+    };
+  });
+  return mappings;
+}
+
+function isPrivateEconomicAccountName_(account) {
+  return /\b(ricav\w*|entrate|redditi|provent\w*|costi|spese|utenze|acquisti|vendite|compensi|salari|retribuz\w*|contributi|ammortament\w*|canoni|commissioni|interessi attivi|interessi passivi|assicurazioni|manutenzion\w*|affitti|telefon\w*|internet|viaggi|vitto|alloggi|sanzioni|plusvalenze|minusvalenze|dividendi|rimborsi)\b/.test(account);
+}
+
+function normalizeAccountingAuditAccount_(value) {
+  return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+
+function normalizeAccountingAuditType_(value) {
+  const type = normalizeAccountingAuditAccount_(value);
+  if (/^(costo|cost|expense)$/.test(type)) return 'cost';
+  if (/^(ricavo|revenue|income)$/.test(type)) return 'revenue';
+  return '';
+}
+
+function accountingAuditCents_(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.round((amount + Number.EPSILON) * 100) : 0;
+}

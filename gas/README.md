@@ -146,6 +146,27 @@ Il controllo invia un solo messaggio per entità, scadenza e anno mentre questa
 è nella finestra configurata. Le scadenze segnate come pagate vengono escluse.
 Importi e date sono stime e vanno verificati prima del versamento.
 
+### Audit contabile giornaliero del profilo Privato
+
+Dopo aver pubblicato i file GAS:
+
+1. Verifica che la proprietà script `APP_GAS_OWNER_EMAIL` contenga l'indirizzo
+   email che deve ricevere gli avvisi (è la stessa proprietà usata per le
+   operazioni autenticate del progetto).
+2. Esegui una volta `authorizePrivateAccountingAudit_` dall'editor Apps Script
+   e autorizza l'invio delle email.
+3. Esegui una volta `installPrivateAccountingAuditTrigger` per installare o
+   sostituire il trigger giornaliero alle 08:00, nel fuso orario del progetto.
+
+`runDailyPrivateAccountingAudit` controlla tutte le entità di tipo `Privato` e
+i relativi fogli contabili annuali. Segnala registrazioni non quadrate, valori
+economici senza gestione e, quando il foglio `Piano_Conti` del Privato contiene
+una mappatura di conti economici, assegnazioni mancanti o diverse dalla
+mappatura. I nomi delle gestioni restano configurabili come nel registro.
+Non invia email quando non trova anomalie e sopprime notifiche successive se
+il dettaglio dei problemi non è cambiato; una nuova anomalia o la correzione
+completa riabilita l'avviso al successivo controllo.
+
 ### Importazione Excel BG2026
 
 `aggiornaDatiDaExcel` usa l'ID del file sorgente configurato in `Config.js`.

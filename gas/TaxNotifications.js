@@ -245,3 +245,138 @@ function parseTaxDate_(value) {
   }
   return date;
 }
+
+const PRIVATE_ACCOUNTING_AUDIT_DIGEST_PROPERTY_ = 'PRIVATE_ACCOUNTING_AUDIT_SENT_DIGEST';
+
+function installPrivateAccountingAuditTrigger() {
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'runDailyPrivateAccountingAudit') {
+      ScriptApp.deleteTrigger(trigger);
+    }
+  });
+  ScriptApp.newTrigger('runDailyPrivateAccountingAudit')
+    .timeBased()
+    .everyDays(1)
+    .atHour(8)
+    .create();
+  return 'Trigger giornaliero installato alle 08:00 (fuso orario del progetto Apps Script).';
+}
+
+function authorizePrivateAccountingAudit_() {
+  const recipient = getPrivateAccountingAuditRecipient_();
+  const remaining = MailApp.getRemainingDailyQuota();
+  return 'Audit contabile autorizzato per ' + recipient + '. Quota residua destinatari oggi: ' + remaining;
+}
+
+function runDailyPrivateAccountingAudit() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { sent: false, skipped: true };
+  try {
+    const privateEntities = getEntities().filter(entity => entity.tipologia === 'Privato');
+    const auditResults = [];
+    privateEntities.forEach(entity => {
+      if (!entity.movementsSpreadsheetId) {
+        throw new Error('Il database movimenti non è configurato per l’entità Privato "' + entity.nomeEntita + '".');
+      }
+      const movementsSpreadsheet = SpreadsheetApp.openById(entity.movementsSpreadsheetId);
+      const structureSpreadsheet = entity.structureSpreadsheetId
+        ? SpreadsheetApp.openById(entity.structureSpreadsheetId) : null;
+      const chart = structureSpreadsheet && structureSpreadsheet.getSheetByName('Piano_Conti');
+      const mappings = buildPrivateAccountingMappings_(chart);
+      const transactions = movementsSpreadsheet.getSheets()
+        .filter(sheet => /^\d{4}$/.test(sheet.getName()))
+        .sort((left, right) => left.getName().localeCompare(right.getName()))
+        .flatMap(sheet => {
+          const lastRow = sheet.getLastRow();
+          if (!lastRow) return [];
+          const rows = sheet.getRange(1, 1, lastRow, Math.max(7, sheet.getLastColumn())).getValues();
+          return parseTransactions_(rows).map(transaction => ({
+            ...transaction,
+            data: transaction.data || sheet.getName()
+          }));
+        });
+      const result = auditPrivateAccountingTransactions_(transactions, mappings);
+      auditResults.push({ entity: entity, anomalies: result.anomalies });
+    });
+
+    const anomalies = auditResults.flatMap(result => result.anomalies.map(anomaly => ({
+      ...anomaly,
+      entita: result.entity.nomeEntita
+    })));
+    const properties = PropertiesService.getScriptProperties();
+    if (!anomalies.length) {
+      properties.deleteProperty(PRIVATE_ACCOUNTING_AUDIT_DIGEST_PROPERTY_);
+      console.log('Audit contabile Privato completato: nessuna anomalia.');
+      return { sent: false, anomalies: 0 };
+    }
+
+    const digestInput = JSON.stringify(anomalies);
+    const digest = Utilities.base64EncodeWebSafe(
+      Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, digestInput)
+    );
+    if (properties.getProperty(PRIVATE_ACCOUNTING_AUDIT_DIGEST_PROPERTY_) === digest) {
+      console.log('Audit contabile Privato: anomalie invariate, notifica duplicata evitata.');
+      return { sent: false, anomalies: anomalies.length, unchanged: true };
+    }
+
+    const recipient = getPrivateAccountingAuditRecipient_();
+    const executedAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss');
+    MailApp.sendEmail({
+      to: recipient,
+      subject: 'Anomalie contabili rilevate - profilo Privato (' + anomalies.length + ')',
+      body: buildPrivateAccountingAuditEmail_(executedAt, anomalies)
+    });
+    properties.setProperty(PRIVATE_ACCOUNTING_AUDIT_DIGEST_PROPERTY_, digest);
+    return { sent: true, anomalies: anomalies.length };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getPrivateAccountingAuditRecipient_() {
+  const properties = PropertiesService.getScriptProperties();
+  const configured = String(properties.getProperty('APP_GAS_OWNER_EMAIL') || '').trim();
+  const activeUser = Session.getActiveUser ? String(Session.getActiveUser().getEmail() || '').trim() : '';
+  const effectiveUser = Session.getEffectiveUser ? String(Session.getEffectiveUser().getEmail() || '').trim() : '';
+  const recipient = configured || activeUser || effectiveUser;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    throw new Error('Configura APP_GAS_OWNER_EMAIL nelle proprietà script per ricevere le notifiche di audit.');
+  }
+  return recipient;
+}
+
+function buildPrivateAccountingAuditEmail_(executedAt, anomalies) {
+  const lines = anomalies.slice(0, 100).map((anomaly, index) => {
+    const prefix = (index + 1) + '. [' + anomaly.entita + '] ';
+    if (anomaly.type === 'quadratura') {
+      return prefix + 'Scrittura ' + (anomaly.riferimento || '(senza riferimento)') +
+        ' del ' + (anomaly.data || 'data non disponibile') + ': Dare/Avere sbilanciati di ' +
+        formatPrivateAuditAmount_(anomaly.differenza) + '. Riferimento: ' +
+        (anomaly.descrizione || 'descrizione assente') + '.';
+    }
+    if (anomaly.type === 'gestione') {
+      return prefix + (anomaly.problema || 'Anomalia di gestione contabile') +
+        ' Scrittura ' + (anomaly.riferimento || '(senza riferimento)') + ' del ' +
+        (anomaly.data || 'data non disponibile') + '; dettaglio: ' +
+        (anomaly.descrizione || 'descrizione assente') + '; importo ' +
+        formatPrivateAuditAmount_(anomaly.importo) + '.';
+    }
+    return prefix + 'Totali per gestione non corrispondenti al totale economico: differenza costi ' +
+      formatPrivateAuditAmount_(anomaly.costi) + ', ricavi ' + formatPrivateAuditAmount_(anomaly.ricavi) +
+      ' (netto gestioni ' + formatPrivateAuditAmount_(anomaly.totaleGestito) +
+      ', netto economico ' + formatPrivateAuditAmount_(anomaly.totaleEconomico) + ').';
+  });
+  if (anomalies.length > lines.length) lines.push('... altre ' + (anomalies.length - lines.length) + ' anomalie non mostrate.');
+  return [
+    'Audit automatico del profilo Privato',
+    'Data/ora esecuzione: ' + executedAt,
+    'Anomalie rilevate: ' + anomalies.length,
+    '',
+    lines.join('\n')
+  ].join('\n');
+}
+
+function formatPrivateAuditAmount_(cents) {
+  const amount = Number(cents || 0) / 100;
+  return (amount < 0 ? '-€ ' : '€ ') + Math.abs(amount).toFixed(2).replace('.', ',');
+}

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { InvoiceAccounts } from '../domain/invoicing'
-import type { AtecoActivity, SocialSecurityScheme } from '../domain/tax'
+import type { AtecoActivity, PrivateEmploymentTaxConfig, SocialSecurityScheme } from '../domain/tax'
 
 type Profile = 'private' | 'business'
 
@@ -48,6 +48,7 @@ export interface CompanyProfile {
     periodoIva?: 'mensile' | 'trimestrale'
     addizionaleRegionale?: number
     addizionaleComunale?: number
+    tasseLavoroPrivato?: PrivateEmploymentTaxConfig
     conti: InvoiceAccounts
 }
 

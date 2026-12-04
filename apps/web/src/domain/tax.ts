@@ -41,6 +41,53 @@ export interface FiscalProfile {
   redditoMinimaleInps?: number
   aliquotaEccedenzaInps?: number
   saldoAnnoPrecedente?: number
+  tasseLavoroPrivato?: PrivateEmploymentTaxConfig
+}
+
+export interface PrivateEmploymentTaxBracket {
+  limite: number | null
+  aliquota: number
+}
+
+export interface PrivateEmploymentTaxConfig {
+  contiReddito: string[]
+  contiRitenuteDare: string[]
+  contiRitenuteAvere: string[]
+  contiRedditoDaEscludere: string[]
+  giorniDetrazione: number
+  aliquotaRegionale: number
+  aliquotaComunale: number
+  scaglioniIrpef: PrivateEmploymentTaxBracket[]
+}
+
+export interface PrivateEmploymentTaxEstimate {
+  redditoLavoro: number
+  ritenuteSubite: number
+  irpefLorda: number
+  detrazioneLavoro: number
+  addizionaleRegionale: number
+  addizionaleComunale: number
+  impostaStimata: number
+  saldoStimato: number
+  tipoSaldo: 'possibile_rimborso' | 'possibile_versamento' | 'in_pareggio'
+  numeroContiReddito: number
+  numeroRegistrazioniReddito: number
+  avvisi: string[]
+}
+
+export const DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG: PrivateEmploymentTaxConfig = {
+  contiReddito: [],
+  contiRitenuteDare: [],
+  contiRitenuteAvere: [],
+  contiRedditoDaEscludere: [],
+  giorniDetrazione: 365,
+  aliquotaRegionale: 0,
+  aliquotaComunale: 0,
+  scaglioniIrpef: [
+    { limite: 28_000, aliquota: 23 },
+    { limite: 50_000, aliquota: 33 },
+    { limite: null, aliquota: 43 },
+  ],
 }
 
 export interface TaxPreview {
@@ -149,6 +196,126 @@ const roundEuro = (value: number) => euros(cents(value))
 
 export function formatItalianNumber(value: number, maximumFractionDigits = 2) {
   return new Intl.NumberFormat('it-IT', { maximumFractionDigits, minimumFractionDigits: 2 }).format(value)
+}
+
+export function calculatePrivateEmploymentTax(
+  transactions: LedgerTransaction[],
+  year: number,
+  config: PrivateEmploymentTaxConfig = DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+): PrivateEmploymentTaxEstimate {
+  const normalizeAccounts = (accounts: string[]) => new Set(
+    accounts.map((account) => account.trim().toLocaleLowerCase('it')).filter(Boolean),
+  )
+  const incomeAccounts = normalizeAccounts(config.contiReddito)
+  const excludedAccounts = normalizeAccounts(config.contiRedditoDaEscludere)
+  const withholdingDebitAccounts = normalizeAccounts(config.contiRitenuteDare)
+  const withholdingCreditAccounts = normalizeAccounts(config.contiRitenuteAvere)
+  const annualAccountFlows = new Map<string, number>()
+  const annualWithholdingFlows = new Map<string, number>()
+  const incomeRegistrationIds = new Set<string>()
+
+  transactions.forEach((transaction) => {
+    if (Number(transaction.data.slice(0, 4)) !== year) return
+    const transactionFlows = new Map<string, number>()
+    transaction.movimenti.forEach((movement) => {
+      const account = movement.conto.trim().toLocaleLowerCase('it')
+      if (!account) return
+      const flow = (Number.isFinite(movement.dare) ? movement.dare : 0)
+        - (Number.isFinite(movement.avere) ? movement.avere : 0)
+      annualAccountFlows.set(account, (annualAccountFlows.get(account) ?? 0) + flow)
+      transactionFlows.set(account, (transactionFlows.get(account) ?? 0) + flow)
+    })
+    if ([...incomeAccounts].some((account) => !excludedAccounts.has(account)
+      && (transactionFlows.get(account) ?? 0) < 0)) {
+      incomeRegistrationIds.add(transaction.id)
+    }
+    transactionFlows.forEach((flow, account) => {
+      if (withholdingDebitAccounts.has(account)) {
+        annualWithholdingFlows.set(account, (annualWithholdingFlows.get(account) ?? 0) + Math.max(0, flow))
+      } else if (withholdingCreditAccounts.has(account)) {
+        annualWithholdingFlows.set(account, (annualWithholdingFlows.get(account) ?? 0) + Math.max(0, -flow))
+      }
+    })
+  })
+
+  const round = (amount: number) => roundEuro(Math.max(0, amount))
+  const redditoConti = [...incomeAccounts]
+    .filter((account) => !excludedAccounts.has(account))
+    .map((account) => ({ account, amount: Math.max(0, -(annualAccountFlows.get(account) ?? 0)) }))
+    .filter(({ amount }) => amount > 0)
+  const redditoLavoro = round(redditoConti.reduce((sum, item) => sum + item.amount, 0))
+  const contiRitenute = new Set([...withholdingDebitAccounts, ...withholdingCreditAccounts])
+  const ritenuteSubite = round([...contiRitenute]
+    .reduce((sum, account) => sum + (annualWithholdingFlows.get(account) ?? 0), 0))
+
+  const brackets = config.scaglioniIrpef
+    .filter((bracket) => bracket.limite === null || (Number.isFinite(bracket.limite) && bracket.limite > 0))
+    .map((bracket) => ({
+      limite: bracket.limite,
+      aliquota: Math.min(100, Math.max(0, Number.isFinite(bracket.aliquota) ? bracket.aliquota : 0)),
+    }))
+    .sort((left, right) => (left.limite ?? Infinity) - (right.limite ?? Infinity))
+  const usableBrackets = brackets.length ? brackets : DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG.scaglioniIrpef
+  let irpefLorda = 0
+  let limitePrecedente = 0
+  usableBrackets.forEach((bracket) => {
+    const limite = bracket.limite ?? Infinity
+    const quota = Math.max(0, Math.min(redditoLavoro, limite) - limitePrecedente)
+    irpefLorda += quota * bracket.aliquota / 100
+    limitePrecedente = Math.min(redditoLavoro, limite)
+  })
+  if (redditoLavoro > limitePrecedente) {
+    irpefLorda += (redditoLavoro - limitePrecedente) * usableBrackets[usableBrackets.length - 1].aliquota / 100
+  }
+  irpefLorda = round(irpefLorda)
+
+  const giorniDetrazione = Math.min(365, Math.max(0, Number(config.giorniDetrazione) || 0))
+  let detrazioneAnnuale = 0
+  if (redditoLavoro <= 15_000) {
+    detrazioneAnnuale = 1_955
+  } else if (redditoLavoro <= 28_000) {
+    detrazioneAnnuale = 1_910 + 1_190 * (28_000 - redditoLavoro) / 13_000
+  } else if (redditoLavoro <= 50_000) {
+    detrazioneAnnuale = 1_910 * (50_000 - redditoLavoro) / 22_000
+  }
+  const detrazioneLavoro = round(Math.min(irpefLorda, detrazioneAnnuale * giorniDetrazione / 365))
+  const regionalRate = Math.min(100, Math.max(0, Number(config.aliquotaRegionale) || 0))
+  const municipalRate = Math.min(100, Math.max(0, Number(config.aliquotaComunale) || 0))
+  const addizionaleRegionale = round(redditoLavoro * regionalRate / 100)
+  const addizionaleComunale = round(redditoLavoro * municipalRate / 100)
+  const impostaStimata = round(Math.max(0, irpefLorda - detrazioneLavoro)
+    + addizionaleRegionale + addizionaleComunale)
+  const saldoStimato = roundEuro(impostaStimata - ritenuteSubite)
+  const avvisi: string[] = []
+
+  if (redditoConti.length > 1 || incomeRegistrationIds.size > 1) {
+    avvisi.push('Risultano più conti o registrazioni di reddito da lavoro: verifica eventuali rapporti o CU multipli e il conguaglio/730.')
+  }
+  if (!incomeAccounts.size) {
+    avvisi.push('Mappa i conti di reddito da lavoro per includere i movimenti nella stima.')
+  }
+  if (!contiRitenute.size) {
+    avvisi.push('Mappa i conti delle ritenute o dei crediti tributari per confrontare l’imposta con quanto già trattenuto.')
+  }
+
+  return {
+    redditoLavoro,
+    ritenuteSubite,
+    irpefLorda,
+    detrazioneLavoro,
+    addizionaleRegionale,
+    addizionaleComunale,
+    impostaStimata,
+    saldoStimato,
+    tipoSaldo: saldoStimato < 0
+      ? 'possibile_rimborso'
+      : saldoStimato > 0
+        ? 'possibile_versamento'
+        : 'in_pareggio',
+    numeroContiReddito: redditoConti.length,
+    numeroRegistrazioniReddito: incomeRegistrationIds.size,
+    avvisi,
+  }
 }
 
 export function getFiscalRegimeLabel(code: string) {

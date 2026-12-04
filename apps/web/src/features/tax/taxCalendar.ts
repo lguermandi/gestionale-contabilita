@@ -1,4 +1,4 @@
-import type { TaxBreakdownStep, TaxPreview } from '../../domain/tax'
+import type { PrivateEmploymentTaxEstimate, TaxBreakdownStep, TaxPreview } from '../../domain/tax'
 import type { IssuedInvoice } from '../../domain/invoicing'
 
 export interface F24Field {
@@ -26,6 +26,46 @@ export interface ManualTaxDeadline extends Omit<TaxDeadline, 'kind' | 'breakdown
   breakdown?: TaxBreakdownStep[]
   paymentInstructions?: string
   f24?: F24Field[]
+}
+
+export function createPrivateEmploymentTaxReminder(
+  year: number,
+  date: string,
+  id: string,
+  estimate: PrivateEmploymentTaxEstimate,
+): ManualTaxDeadline {
+  const isRefund = estimate.tipoSaldo === 'possibile_rimborso'
+  const title = isRefund
+    ? 'Verifica 730 - possibile credito da lavoro'
+    : estimate.tipoSaldo === 'possibile_versamento'
+      ? 'Accantonamento saldo imposte sul lavoro'
+      : 'Verifica stima imposte sul lavoro'
+  return {
+    id,
+    date,
+    title,
+    description: `Promemoria collegato alla stima fiscale del lavoro per ${year}. ${isRefund
+      ? 'Verifica conguagli e possibile credito/rimborso nella dichiarazione.'
+      : estimate.tipoSaldo === 'possibile_versamento'
+        ? 'Verifica il saldo stimato e l’eventuale importo da accantonare con un professionista.'
+        : 'Verifica il risultato con CU, conguagli e dichiarazione dei redditi.'}`,
+    amount: Math.abs(estimate.saldoStimato),
+    kind: 'personal',
+    breakdown: [
+      {
+        label: 'Imposta stimata sul reddito da lavoro',
+        formula: 'IRPEF netta dopo detrazione + addizionali regionale e comunale',
+        importo: estimate.impostaStimata,
+        spiegazioneSemplice: 'Stima indicativa basata sui conti e sui parametri configurati.',
+      },
+      {
+        label: 'Ritenute e crediti già registrati',
+        formula: 'Importi ricavati dai conti mappati',
+        importo: estimate.ritenuteSubite,
+        spiegazioneSemplice: 'Confronto gestionale da verificare con CU, F24 e dichiarazione.',
+      },
+    ],
+  }
 }
 
 export interface TaxCalendarOptions {

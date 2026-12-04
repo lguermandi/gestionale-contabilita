@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   fetchInvoices,
   getTaxNotificationSettings,
   saveTaxNotificationSettings,
+  saveCompanyProfile,
   saveTransaction,
   sendTaxNotificationTest,
   fetchPayslips,
@@ -10,13 +11,25 @@ import {
 } from '../../api/ledgerApi'
 import { buildAccountingReportsForYear, type LedgerTransaction } from '../../domain/accounting'
 import type { IssuedInvoice } from '../../domain/invoicing'
-import { buildTaxPreview, calculatePayrollAnnualThreshold, formatItalianNumber } from '../../domain/tax'
+import {
+  buildTaxPreview,
+  calculatePayrollAnnualThreshold,
+  calculatePrivateEmploymentTax,
+  DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+  formatItalianNumber,
+  type PrivateEmploymentTaxConfig,
+} from '../../domain/tax'
 import type { PayslipResult } from '../../domain/payroll'
 import { useEntityStore } from '../../stores/entityStore'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
 import { useProfileStore } from '../../stores/profileStore'
-import { buildTaxCalendar, type ManualTaxDeadline, type TaxDeadline } from './taxCalendar'
+import {
+  buildTaxCalendar,
+  createPrivateEmploymentTaxReminder,
+  type ManualTaxDeadline,
+  type TaxDeadline,
+} from './taxCalendar'
 
 const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 const inputClass = 'mt-1 min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
@@ -29,6 +42,41 @@ interface LocalTaxData {
 
 const emptyLocalTaxData: LocalTaxData = { paidIds: [], manualDeadlines: [], ricaviPerAteco: {} }
 const defaultNotificationSettings: TaxNotificationSettings = { email: '', daysBefore: 14, enabled: false }
+
+function parseItalianTaxNumber(value: string) {
+  const parsed = Number(value.trim().replace(/\./g, '').replace(',', '.'))
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+}
+
+function AccountMultiSelect({
+  label,
+  accounts,
+  selected,
+  onChange,
+}: {
+  label: string
+  accounts: string[]
+  selected: string[]
+  onChange: (accounts: string[]) => void
+}) {
+  return (
+    <label className="block text-sm text-stone-700">
+      {label}
+      <select
+        className={`${inputClass} min-h-28`}
+        multiple
+        size={Math.min(5, Math.max(3, accounts.length))}
+        value={selected}
+        onChange={(event: ChangeEvent<HTMLSelectElement>) => onChange(
+          Array.from(event.currentTarget.selectedOptions, (option) => option.value),
+        )}
+      >
+        {accounts.map((account) => <option key={account} value={account}>{account}</option>)}
+      </select>
+      <span className="mt-1 block text-xs text-stone-500">Tieni premuto Ctrl (Windows) o Cmd (Mac) per selezionare più conti.</span>
+    </label>
+  )
+}
 
 function todayString() {
   const date = new Date()
@@ -180,6 +228,10 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
   const entityId = useEntityStore((state) => state.activeEntityId)
   const entity = useEntityStore((state) => state.entities.find((item) => item.id === state.activeEntityId))
   const isPrivate = entity?.tipologia !== 'Azienda'
+  const isPrivateEntity = entity?.tipologia === 'Privato'
+  const companyProfileSpreadsheetId = useProfileStore((state) => state.companyProfileSpreadsheetId)
+  const profileStatus = useProfileStore((state) => state.companyProfileStatus)
+  const setCompanyProfileForSpreadsheet = useProfileStore((state) => state.setCompanyProfileForSpreadsheet)
   const [initialLocalData] = useState(() => readLocalTaxData(localStorageKey))
   const [localData, setLocalData] = useState<LocalTaxData>(initialLocalData.data)
   const [storageError, setStorageError] = useState(initialLocalData.error)
@@ -207,12 +259,38 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
   const [manualF24Code, setManualF24Code] = useState('')
   const [manualF24Section, setManualF24Section] = useState<'Erario' | 'INPS'>('Erario')
   const [payrollPayslips, setPayrollPayslips] = useState<PayslipResult[]>([])
+  const [employmentTaxConfig, setEmploymentTaxConfig] = useState<PrivateEmploymentTaxConfig>(
+    () => profile.tasseLavoroPrivato ?? DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+  )
+  const [employmentConfigSaving, setEmploymentConfigSaving] = useState(false)
+  const [employmentConfigError, setEmploymentConfigError] = useState('')
+  const [employmentConfigMessage, setEmploymentConfigMessage] = useState('')
 
   const allTransactions = useMemo(
     () => [...historyTransactions, ...transactions],
     [historyTransactions, transactions],
   )
   const reports = useMemo(() => buildAccountingReportsForYear(allTransactions, year), [allTransactions, year])
+  const availableAccounts = useMemo(() => [...new Set(
+    allTransactions.flatMap((transaction) => transaction.movimenti
+      .map((movement) => movement.conto.trim())
+      .filter(Boolean)),
+  )].sort((left, right) => left.localeCompare(right, 'it')), [allTransactions])
+  useEffect(() => {
+    if (profileStatus !== 'ready' || !spreadsheetId || companyProfileSpreadsheetId !== spreadsheetId) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEmploymentTaxConfig({
+      ...DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+      ...profile.tasseLavoroPrivato,
+      contiReddito: [...(profile.tasseLavoroPrivato?.contiReddito ?? [])],
+      contiRitenuteDare: [...(profile.tasseLavoroPrivato?.contiRitenuteDare ?? [])],
+      contiRitenuteAvere: [...(profile.tasseLavoroPrivato?.contiRitenuteAvere ?? [])],
+      contiRedditoDaEscludere: [...(profile.tasseLavoroPrivato?.contiRedditoDaEscludere ?? [])],
+      scaglioniIrpef: profile.tasseLavoroPrivato?.scaglioniIrpef?.length
+        ? profile.tasseLavoroPrivato.scaglioniIrpef.map((bracket) => ({ ...bracket }))
+        : DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG.scaglioniIrpef.map((bracket) => ({ ...bracket })),
+    })
+  }, [companyProfileSpreadsheetId, profile.tasseLavoroPrivato, profileStatus, spreadsheetId])
   const vatDebit = findAccountBalance(reports.saldi, [profile.conti.iva ?? '', 'IVA a debito'])
   const vatCredit = findAccountBalance(reports.saldi, [profile.conti.ivaCredito ?? '', 'IVA a credito'])
   const vatNet = vatDebit - vatCredit
@@ -250,6 +328,10 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
       ivaPeriodi: vatPeriods,
     },
   ), [allTransactions, currentInvoices, invoiceScope, profile, reports.contoEconomico, stampDutyCounts, spreadsheetId, token, vatNet, vatPeriods, year])
+  const employmentTaxEstimate = useMemo(
+    () => calculatePrivateEmploymentTax(allTransactions, year, employmentTaxConfig),
+    [allTransactions, employmentTaxConfig, year],
+  )
   const calendar = useMemo(() => buildTaxCalendar(year, profile.regimeFiscale, profile.periodoIva, {
     preview: taxPreview,
     manualDeadlines: localData.manualDeadlines,
@@ -380,6 +462,42 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : 'Impossibile salvare i dati fiscali locali.')
     }
+  }
+
+  async function savePrivateEmploymentConfig() {
+    if (!isPrivateEntity) return
+    if (!token || !spreadsheetId || profileStatus !== 'ready' || companyProfileSpreadsheetId !== spreadsheetId) {
+      setEmploymentConfigError('Accedi e attendi il caricamento delle impostazioni dell’entità Privato prima di salvare.')
+      return
+    }
+    setEmploymentConfigSaving(true)
+    setEmploymentConfigError('')
+    setEmploymentConfigMessage('')
+    try {
+      const savedProfile = await saveCompanyProfile(token, {
+        ...profile,
+        tasseLavoroPrivato: employmentTaxConfig,
+      }, spreadsheetId)
+      const currentSpreadsheetId = useEntityStore.getState().activeSpreadsheetId
+      if (currentSpreadsheetId === spreadsheetId) {
+        setCompanyProfileForSpreadsheet(savedProfile, spreadsheetId)
+      }
+      setEmploymentConfigMessage('Configurazione fiscale del lavoro salvata per questa entità.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossibile salvare la configurazione fiscale del lavoro.'
+      setEmploymentConfigError(message)
+      if (message.includes('SESSION_EXPIRED')) clearToken()
+    } finally {
+      setEmploymentConfigSaving(false)
+    }
+  }
+
+  function addEmploymentTaxReminder() {
+    if (!isPrivateEntity) return
+    const reminder = createPrivateEmploymentTaxReminder(year, manualDate, createId(), employmentTaxEstimate)
+    updateLocalData((current) => ({ ...current, manualDeadlines: [...current.manualDeadlines, reminder] }))
+    setActionMessage('Promemoria collegato alla stima aggiunto al calendario.')
+    setActionError('')
   }
 
   function addManualDeadline(event: FormEvent<HTMLFormElement>) {
@@ -596,6 +714,175 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-amber-900">
             {taxPreview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
           </ul>
+        </section>
+      )}
+
+      {isPrivateEntity && (
+        <section className="mb-6 border border-emerald-200 bg-white p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-stone-950">Tasse sul lavoro (stima personale)</h2>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-stone-600">
+                Stima orientativa sui movimenti dei conti mappati per l’esercizio {year}; non sostituisce CU, conguaglio o dichiarazione.
+              </p>
+            </div>
+            <span className="border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">Stima non dichiarativa</span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Redditi da lavoro registrati</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(employmentTaxEstimate.redditoLavoro)}</p>
+            </article>
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Ritenute / crediti registrati</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(employmentTaxEstimate.ritenuteSubite)}</p>
+            </article>
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Imposta netta stimata</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(employmentTaxEstimate.impostaStimata)}</p>
+              <p className="mt-1 text-xs text-stone-500">IRPEF lorda {euro.format(employmentTaxEstimate.irpefLorda)} · detrazione {euro.format(employmentTaxEstimate.detrazioneLavoro)}</p>
+            </article>
+            <article className={`border p-4 ${employmentTaxEstimate.tipoSaldo === 'possibile_versamento' ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'}`}>
+              <p className="text-sm text-stone-700">Saldo stimato</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(employmentTaxEstimate.saldoStimato)}</p>
+              <p className="mt-1 text-xs text-stone-700">
+                {employmentTaxEstimate.tipoSaldo === 'possibile_rimborso'
+                  ? 'Possibile credito / rimborso'
+                  : employmentTaxEstimate.tipoSaldo === 'possibile_versamento'
+                    ? 'Possibile importo da accantonare / versare'
+                    : 'Imposta stimata in pareggio con le ritenute'}
+              </p>
+            </article>
+          </div>
+
+          <p className="mt-3 text-xs leading-5 text-stone-600">
+            Addizionale regionale {euro.format(employmentTaxEstimate.addizionaleRegionale)} · comunale {euro.format(employmentTaxEstimate.addizionaleComunale)}.
+            {' '}La detrazione usa {employmentTaxConfig.giorniDetrazione} giorni su 365; i dati vanno verificati con un professionista.
+          </p>
+          {employmentTaxEstimate.avvisi.length > 0 && (
+            <ul className="mt-3 list-disc space-y-1 border-l-2 border-amber-300 pl-5 text-sm text-amber-900" role="status">
+              {employmentTaxEstimate.avvisi.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          )}
+
+          <details className="mt-4 border border-stone-200 p-4">
+            <summary className="cursor-pointer font-semibold text-stone-900">Configura conti e parametri della stima</summary>
+            <p className="mt-2 text-sm leading-6 text-stone-600">
+              Le entrate sono lette come avere meno dare; per le ritenute indica se il conto cresce in dare (credito tributario) o in avere (ritenuta/debito trattenuto). I conti esclusi non concorrono al reddito.
+            </p>
+            {availableAccounts.length === 0 && (
+              <p className="mt-3 text-sm text-amber-800">Non risultano conti nei movimenti caricati per questo profilo/esercizio.</p>
+            )}
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <AccountMultiSelect
+                label="Redditi da lavoro dipendente / assimilati"
+                accounts={availableAccounts}
+                selected={employmentTaxConfig.contiReddito}
+                onChange={(accounts) => setEmploymentTaxConfig((current) => ({ ...current, contiReddito: accounts }))}
+              />
+              <AccountMultiSelect
+                label="Ritenute o crediti tributari con saldo in dare"
+                accounts={availableAccounts}
+                selected={employmentTaxConfig.contiRitenuteDare}
+                onChange={(accounts) => setEmploymentTaxConfig((current) => ({ ...current, contiRitenuteDare: accounts }))}
+              />
+              <AccountMultiSelect
+                label="Ritenute / imposte trattenute con saldo in avere"
+                accounts={availableAccounts}
+                selected={employmentTaxConfig.contiRitenuteAvere}
+                onChange={(accounts) => setEmploymentTaxConfig((current) => ({ ...current, contiRitenuteAvere: accounts }))}
+              />
+              <AccountMultiSelect
+                label="Voci da escludere (rimborsi / partite di giro)"
+                accounts={availableAccounts}
+                selected={employmentTaxConfig.contiRedditoDaEscludere}
+                onChange={(accounts) => setEmploymentTaxConfig((current) => ({ ...current, contiRedditoDaEscludere: accounts }))}
+              />
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <label className="block text-sm text-stone-700">Giorni di detrazione (su 365)
+                <input className={inputClass} type="number" min="0" max="365" step="1" value={employmentTaxConfig.giorniDetrazione}
+                  onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, giorniDetrazione: Math.min(365, Math.max(0, Number(event.target.value) || 0)) }))} />
+              </label>
+              <label className="block text-sm text-stone-700">Addizionale regionale (%)
+                <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(employmentTaxConfig.aliquotaRegionale)}
+                  onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaRegionale: Math.min(100, parseItalianTaxNumber(event.target.value)) }))} />
+              </label>
+              <label className="block text-sm text-stone-700">Addizionale comunale (%)
+                <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(employmentTaxConfig.aliquotaComunale)}
+                  onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaComunale: Math.min(100, parseItalianTaxNumber(event.target.value)) }))} />
+              </label>
+            </div>
+
+            <div className="mt-4 border-t border-stone-200 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-stone-900">Scaglioni IRPEF configurabili</h3>
+                <button type="button" className="min-h-9 border border-stone-300 px-3 text-sm hover:bg-stone-50"
+                  onClick={() => setEmploymentTaxConfig((current) => {
+                    const brackets = current.scaglioniIrpef
+                    const last = brackets[brackets.length - 1]
+                    return {
+                      ...current,
+                      scaglioniIrpef: [
+                        ...brackets.slice(0, -1),
+                        { ...last, limite: last?.limite ?? 75_000 },
+                        { limite: null, aliquota: last?.aliquota ?? 43 },
+                      ],
+                    }
+                  })}>
+                  Aggiungi scaglione
+                </button>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {employmentTaxConfig.scaglioniIrpef.map((bracket, index) => (
+                  <div key={index} className="grid grid-cols-2 gap-2 border border-stone-200 p-3">
+                    <label className="block text-sm text-stone-700">Aliquota {index + 1}° scaglione (%)
+                      <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(bracket.aliquota)}
+                        onChange={(event) => setEmploymentTaxConfig((current) => ({
+                          ...current,
+                          scaglioniIrpef: current.scaglioniIrpef.map((item, itemIndex) => itemIndex === index
+                            ? { ...item, aliquota: Math.min(100, parseItalianTaxNumber(event.target.value)) }
+                            : item),
+                        }))} />
+                    </label>
+                    {index < employmentTaxConfig.scaglioniIrpef.length - 1 ? (
+                      <label className="block text-sm text-stone-700">Reddito fino a (€)
+                        <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(bracket.limite ?? 0)}
+                          onChange={(event) => setEmploymentTaxConfig((current) => ({
+                            ...current,
+                            scaglioniIrpef: current.scaglioniIrpef.map((item, itemIndex) => itemIndex === index
+                              ? { ...item, limite: parseItalianTaxNumber(event.target.value) }
+                              : item),
+                          }))} />
+                      </label>
+                    ) : <p className="self-center text-xs text-stone-500">Reddito oltre l’ultima soglia</p>}
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-stone-500">Aliquote e soglie sono parametri gestionali modificabili, non una conferma delle aliquote applicabili nell’anno.</p>
+            </div>
+
+            {employmentConfigError && <p className="mt-3 text-sm text-rose-700" role="alert">{employmentConfigError}</p>}
+            {employmentConfigMessage && <p className="mt-3 text-sm text-emerald-800" role="status">{employmentConfigMessage}</p>}
+            <button type="button" disabled={employmentConfigSaving || profileStatus !== 'ready' || companyProfileSpreadsheetId !== spreadsheetId}
+              onClick={() => void savePrivateEmploymentConfig()}
+              className="mt-4 min-h-10 bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+              {employmentConfigSaving ? 'Salvataggio…' : 'Salva configurazione per questa entità'}
+            </button>
+          </details>
+
+          <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-stone-200 pt-4">
+            <label className="block text-sm text-stone-700">Data promemoria
+              <input className={inputClass} type="date" value={manualDate} onChange={(event) => setManualDate(event.target.value)} />
+            </label>
+            <button type="button" onClick={addEmploymentTaxReminder}
+              className="min-h-10 bg-stone-800 px-4 text-sm font-semibold text-white hover:bg-stone-700">
+              Crea promemoria collegato
+            </button>
+            <span className="text-xs text-stone-500">Aggiunge una verifica 730 / accantonamento al calendario personale.</span>
+          </div>
         </section>
       )}
 

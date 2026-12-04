@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildTaxPreview, calculateCollectedRevenueByAteco } from './tax'
-import { buildTaxCalendar } from '../features/tax/taxCalendar'
+import {
+  buildTaxPreview,
+  calculateCollectedRevenueByAteco,
+  calculatePrivateEmploymentTax,
+  DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+} from './tax'
+import { buildTaxCalendar, createPrivateEmploymentTaxReminder } from '../features/tax/taxCalendar'
 
 function paidInvoiceReceipt(
   amount: number,
@@ -29,6 +34,142 @@ describe('previsione fiscale', () => {
     expect(preview.redditoForfettario).toBe(31_200)
     expect(preview.impostaSostitutiva).toBe(4_680)
     expect(preview.ivaNetta).toBe(0)
+  })
+
+  describe('stima tasse sul lavoro per il profilo Privato', () => {
+    it('restituisce importi nulli se non ci sono redditi né ritenute', () => {
+      const estimate = calculatePrivateEmploymentTax([], 2026)
+
+      expect(estimate).toMatchObject({
+        redditoLavoro: 0,
+        ritenuteSubite: 0,
+        irpefLorda: 0,
+        detrazioneLavoro: 0,
+        impostaStimata: 0,
+        saldoStimato: 0,
+        tipoSaldo: 'in_pareggio',
+      })
+    })
+
+    it('stima redditi, ritenute nelle due direzioni ed esclude rimborsi', () => {
+      const estimate = calculatePrivateEmploymentTax([
+        {
+          id: 'employment-2026',
+          data: '2026-03-31',
+          totale: 23_500,
+          movimenti: [
+            { conto: 'Stipendi', descrizione: '', gestione: '', dare: 0, avere: 20_000 },
+            { conto: 'Rimborsi spese', descrizione: '', gestione: '', dare: 0, avere: 3_500 },
+            { conto: 'Crediti per ritenute', descrizione: '', gestione: '', dare: 1_500, avere: 0 },
+            { conto: 'Debiti per ritenute', descrizione: '', gestione: '', dare: 0, avere: 1_000 },
+          ],
+        },
+        {
+          id: 'withholding-payment',
+          data: '2026-04-16',
+          totale: 1_000,
+          movimenti: [
+            { conto: 'Debiti per ritenute', descrizione: '', gestione: '', dare: 1_000, avere: 0 },
+            { conto: 'Banca', descrizione: '', gestione: '', dare: 0, avere: 1_000 },
+          ],
+        },
+      ], 2026, {
+        ...DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+        contiReddito: ['Stipendi', 'Rimborsi spese'],
+        contiRedditoDaEscludere: ['Rimborsi spese'],
+        contiRitenuteDare: ['Crediti per ritenute'],
+        contiRitenuteAvere: ['Debiti per ritenute'],
+      })
+
+      expect(estimate.redditoLavoro).toBe(20_000)
+      expect(estimate.ritenuteSubite).toBe(2_500)
+      expect(estimate.impostaStimata).toBe(1_957.69)
+      expect(estimate.saldoStimato).toBe(-542.31)
+      expect(estimate.tipoSaldo).toBe('possibile_rimborso')
+    })
+
+    it('segnala un possibile importo da accantonare quando le ritenute sono inferiori', () => {
+      const estimate = calculatePrivateEmploymentTax([{
+        id: 'employment-2026',
+        data: '2026-03-31',
+        totale: 10_100,
+        movimenti: [
+          { conto: 'Retribuzioni', descrizione: '', gestione: '', dare: 0, avere: 10_000 },
+          { conto: 'Ritenute subite', descrizione: '', gestione: '', dare: 100, avere: 0 },
+        ],
+      }], 2026, {
+        ...DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+        contiReddito: ['Retribuzioni'],
+        contiRitenuteDare: ['Ritenute subite'],
+      })
+
+      expect(estimate.impostaStimata).toBe(345)
+      expect(estimate.saldoStimato).toBe(245)
+      expect(estimate.tipoSaldo).toBe('possibile_versamento')
+    })
+
+    it('calcola scaglioni, detrazione proporzionale e avviso per più conti reddito', () => {
+      const estimate = calculatePrivateEmploymentTax([{
+        id: 'employment-2026',
+        data: '2026-03-31',
+        totale: 60_000,
+        movimenti: [
+          { conto: 'Reddito A', descrizione: '', gestione: '', dare: 0, avere: 30_000 },
+          { conto: 'Reddito B', descrizione: '', gestione: '', dare: 0, avere: 30_000 },
+        ],
+      }], 2026, {
+        ...DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+        contiReddito: ['Reddito A', 'Reddito B'],
+        giorniDetrazione: 182,
+        aliquotaRegionale: 1,
+        aliquotaComunale: 0.5,
+      })
+
+      expect(estimate.redditoLavoro).toBe(60_000)
+      expect(estimate.irpefLorda).toBe(18_000)
+      expect(estimate.detrazioneLavoro).toBe(0)
+      expect(estimate.addizionaleRegionale).toBe(600)
+      expect(estimate.addizionaleComunale).toBe(300)
+      expect(estimate.numeroContiReddito).toBe(2)
+      expect(estimate.numeroRegistrazioniReddito).toBe(1)
+      expect(estimate.avvisi.some((warning) => warning.includes('conguaglio/730'))).toBe(true)
+    })
+
+    it('avvisa quando più registrazioni annuali usano lo stesso conto di reddito', () => {
+      const estimate = calculatePrivateEmploymentTax([
+        {
+          id: 'employment-1',
+          data: '2026-03-31',
+          totale: 1_000,
+          movimenti: [{ conto: 'Retribuzioni', descrizione: '', gestione: '', dare: 0, avere: 1_000 }],
+        },
+        {
+          id: 'employment-2',
+          data: '2026-04-30',
+          totale: 1_000,
+          movimenti: [{ conto: 'Retribuzioni', descrizione: '', gestione: '', dare: 0, avere: 1_000 }],
+        },
+      ], 2026, {
+        ...DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG,
+        contiReddito: ['Retribuzioni'],
+      })
+
+      expect(estimate.numeroRegistrazioniReddito).toBe(2)
+      expect(estimate.avvisi.some((warning) => warning.includes('più conti o registrazioni'))).toBe(true)
+    })
+
+    it('crea un promemoria personale collegato al saldo stimato', () => {
+      const estimate = calculatePrivateEmploymentTax([], 2026)
+      const reminder = createPrivateEmploymentTaxReminder(2026, '2026-12-31', 'reminder-1', estimate)
+
+      expect(reminder).toMatchObject({
+        kind: 'personal',
+        date: '2026-12-31',
+        title: 'Verifica stima imposte sul lavoro',
+        amount: 0,
+      })
+      expect(reminder.breakdown).toHaveLength(2)
+    })
   })
 
   it('calcola IRES e IRAP per una società nel regime ordinario', () => {

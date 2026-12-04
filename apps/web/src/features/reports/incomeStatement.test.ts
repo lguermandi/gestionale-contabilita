@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildIncomeStatement } from './incomeStatement'
+import { buildIncomeStatement, buildPrivateIncomeStatement } from './incomeStatement'
 
 describe('conto economico civilistico gestionale', () => {
   it('costruisce i subtotali scalari e classifica i conti riconoscibili', () => {
@@ -87,6 +87,40 @@ describe('conto economico civilistico gestionale', () => {
     expect(statement.productionCosts).toBe(2555.25)
     expect(statement.operatingResult).toBe(-2470.94)
     expect(statement.financialResult).toBe(30)
+  })
+
+  it('separa tutte le componenti finanziarie per gestione anche quando il conto è condiviso', () => {
+    const statement = buildIncomeStatement([
+      { conto: 'Entrate diverse', gestione: 'Tipica', ricavi: 70, costi: 0, saldo: 70 },
+      { conto: 'Entrate diverse', gestione: ' FINANZIARIA ', ricavi: 30, costi: 0, saldo: 30 },
+    ])
+
+    expect(statement.sections.find(({ code }) => code === 'A')?.items.flatMap(({ rows }) => rows)).toEqual([
+      { conto: 'Entrate diverse', importo: 70, side: 'positive' },
+    ])
+    expect(statement.sections.find(({ code }) => code === 'C')?.items.find(({ code }) => code === '16')?.rows).toEqual([
+      { conto: 'Entrate diverse', importo: 30, side: 'positive' },
+    ])
+    expect(statement.financialResult).toBe(30)
+  })
+
+  it('costruisce un riepilogo personale per entrate, uscite e risultato annuale', () => {
+    const statement = buildPrivateIncomeStatement([
+      { conto: 'Stipendio', gestione: 'Tipica', ricavi: 1800, costi: 0, saldo: 1800 },
+      { conto: 'Interessi attivi', gestione: 'Finanziaria', ricavi: 20, costi: 0, saldo: 20 },
+      { conto: 'Affitto casa', gestione: 'Tipica', ricavi: 0, costi: 700, saldo: -700 },
+      { conto: 'Spesa supermercato', gestione: 'Tipica', ricavi: 0, costi: 250, saldo: -250 },
+    ])
+
+    expect(statement.incomeGroups.map(({ title, total }) => [title, total])).toEqual([
+      ['Altre entrate', 1800],
+      ['Proventi finanziari', 20],
+    ])
+    expect(statement.expenseGroups.map(({ title, total }) => [title, total])).toEqual([
+      ['Casa e utenze', 700],
+      ['Spese quotidiane', 250],
+    ])
+    expect(statement).toMatchObject({ incomeTotal: 1820, expenseTotal: 950, result: 870 })
   })
 
   it('consolida accrediti e addebiti dello stesso conto nel costo netto positivo', () => {

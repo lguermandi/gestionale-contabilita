@@ -2,9 +2,10 @@ import { Fragment, useMemo, useRef, useState } from 'react'
 import { buildAccountingReportsForYear } from '../../domain/accounting'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
+import { useEntityStore } from '../../stores/entityStore'
 import { buildBalanceSheetSections, shouldShowSubsectionTotals, type BalanceAccountRow, type BalanceSection, type BalanceRow } from './balanceSheet'
 import { buildCashFlowStatement, type CashFlowSection, type CashFlowStatement } from './cashFlow'
-import { buildIncomeStatement, type IncomeStatement, type IncomeStatementSection } from './incomeStatement'
+import { buildIncomeStatement, buildPrivateIncomeStatement, type IncomeStatement, type IncomeStatementSection, type PrivateIncomeStatement } from './incomeStatement'
 import { ReportExportActions, type ReportExportData } from './ReportExport'
 
 const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', useGrouping: 'always' })
@@ -20,9 +21,12 @@ export function ReportsPage() {
   const loading = useLedgerStore((state) => state.loading)
   const error = useLedgerStore((state) => state.error)
   const token = useGasSessionStore((state) => state.token)
+  const activeEntity = useEntityStore((state) => state.entities.find((entity) => entity.id === state.activeEntityId))
+  const isPrivateEntity = activeEntity?.tipologia !== 'Azienda'
   const reportTransactions = useMemo(() => [...historyTransactions, ...transactions], [historyTransactions, transactions])
   const reports = useMemo(() => buildAccountingReportsForYear(reportTransactions, year), [reportTransactions, year])
   const incomeStatement = useMemo(() => buildIncomeStatement(reports.contoEconomico.righe), [reports.contoEconomico.righe])
+  const privateIncomeStatement = useMemo(() => buildPrivateIncomeStatement(reports.contoEconomico.righe), [reports.contoEconomico.righe])
   const [view, setView] = useState<'sp' | 'ce' | 'liquidita'>('sp')
   const [incomeView, setIncomeView] = useState<'scalar' | 'opposed'>('scalar')
   const [balanceView, setBalanceView] = useState<'scalar' | 'opposed'>('opposed')
@@ -54,6 +58,8 @@ export function ReportsPage() {
     previousStatus,
     previousYear: year - 1,
     incomeStatement,
+    privateIncomeStatement,
+    isPrivateEntity,
     cashFlow,
   })
 
@@ -167,6 +173,8 @@ export function ReportsPage() {
         <div ref={reportRef}>
         <IncomeStatementView
           statement={incomeStatement}
+          privateStatement={privateIncomeStatement}
+          isPrivate={isPrivateEntity}
           year={year}
           layout={incomeView}
           onLayoutChange={setIncomeView}
@@ -288,16 +296,24 @@ function CashFlowTotalRow({
 
 function IncomeStatementView({
   statement,
+  privateStatement,
+  isPrivate,
   year,
   layout,
   onLayoutChange,
 }: {
   statement: IncomeStatement
+  privateStatement: PrivateIncomeStatement
+  isPrivate: boolean
   year: number
   layout: 'scalar' | 'opposed'
   onLayoutChange: (layout: 'scalar' | 'opposed') => void
 }) {
   const hasRows = statement.sections.some((section) => section.items.length > 0)
+  if (isPrivate) {
+    return <PrivateIncomeStatementView statement={privateStatement} year={year} />
+  }
+
   return (
     <section className="overflow-hidden border border-stone-200 bg-white shadow-sm">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 px-5 py-5">
@@ -321,6 +337,92 @@ function IncomeStatementView({
       ) : (
         <OpposedIncomeStatement statement={statement} />
       )}
+    </section>
+  )
+}
+
+function PrivateIncomeStatementView({ statement, year }: { statement: PrivateIncomeStatement; year: number }) {
+  const hasRows = statement.incomeGroups.length > 0 || statement.expenseGroups.length > 0
+  return (
+    <section className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
+      <header className="border-b border-stone-200 bg-gradient-to-r from-emerald-50 via-white to-amber-50 px-5 py-6 sm:px-7">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Riepilogo personale · {year}</p>
+        <h2 className="mt-1 text-2xl font-semibold text-stone-900">Entrate e uscite</h2>
+        <p className="mt-1 text-sm text-stone-600">Una panoramica semplice del risultato economico personale dell’anno.</p>
+      </header>
+      {!hasRows ? (
+        <p className="px-5 py-10 text-center text-sm text-stone-500">Nessun movimento economico per questo esercizio.</p>
+      ) : (
+        <>
+          <div className="grid gap-3 border-b border-stone-200 bg-stone-50/70 p-4 sm:grid-cols-3 sm:p-5">
+            <PrivateIncomeSummary label="Entrate" amount={statement.incomeTotal} color="emerald" />
+            <PrivateIncomeSummary label="Uscite" amount={statement.expenseTotal} color="orange" />
+            <PrivateIncomeSummary label="Risultato dell’anno" amount={statement.result} color={statement.result >= 0 ? 'blue' : 'rose'} />
+          </div>
+          <div className="grid lg:grid-cols-2">
+            <PrivateIncomeGroups title="Da dove arrivano le entrate" groups={statement.incomeGroups} side="income" />
+            <PrivateIncomeGroups title="Come sono distribuite le uscite" groups={statement.expenseGroups} side="expense" />
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function PrivateIncomeSummary({
+  label,
+  amount,
+  color,
+}: {
+  label: string
+  amount: number
+  color: 'emerald' | 'orange' | 'blue' | 'rose'
+}) {
+  const palette = {
+    emerald: 'border-emerald-200 bg-emerald-50 text-emerald-950',
+    orange: 'border-orange-200 bg-orange-50 text-orange-950',
+    blue: 'border-sky-200 bg-sky-50 text-sky-950',
+    rose: 'border-rose-200 bg-rose-50 text-rose-950',
+  }[color]
+  return (
+    <div className={`rounded-lg border px-4 py-4 ${palette}`}>
+      <p className="text-xs font-semibold uppercase tracking-wide opacity-75">{label}</p>
+      <p className="mt-2 text-xl font-bold tabular-nums">{euro.format(amount)}</p>
+    </div>
+  )
+}
+
+function PrivateIncomeGroups({
+  title,
+  groups,
+  side,
+}: {
+  title: string
+  groups: PrivateIncomeStatement['incomeGroups']
+  side: 'income' | 'expense'
+}) {
+  const palette = side === 'income'
+    ? 'border-b border-stone-200 bg-emerald-50 text-emerald-950'
+    : 'border-b border-stone-200 bg-orange-50 text-orange-950'
+  return (
+    <section className={side === 'expense' ? 'border-t border-stone-200 lg:border-l lg:border-t-0' : ''}>
+      <h3 className={`px-5 py-3 text-xs font-bold uppercase tracking-wider ${palette}`}>{title}</h3>
+      {groups.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-stone-400">Nessun movimento</p>
+      ) : groups.map((group) => (
+        <div key={group.title} className="border-b border-stone-100">
+          <div className="flex items-center justify-between gap-3 bg-stone-50 px-5 py-2.5">
+            <h4 className="text-sm font-semibold text-stone-800">{group.title}</h4>
+            <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-stone-800">{euro.format(group.total)}</span>
+          </div>
+          {group.rows.map((row) => (
+            <div key={`${group.title}:${row.conto}:${row.side}`} className="flex items-start justify-between gap-4 border-t border-dotted border-stone-200 px-5 py-2 text-sm">
+              <span className="text-stone-600">{row.conto}</span>
+              <span className="whitespace-nowrap text-right tabular-nums text-stone-700">{euro.format(row.importo)}</span>
+            </div>
+          ))}
+        </div>
+      ))}
     </section>
   )
 }
@@ -559,6 +661,8 @@ function createReportExportData(
     previousStatus: 'loading' | 'error' | 'ready'
     previousYear: number
     incomeStatement: IncomeStatement
+    privateIncomeStatement: PrivateIncomeStatement
+    isPrivateEntity: boolean
     cashFlow: CashFlowStatement
   },
 ): ReportExportData {
@@ -595,6 +699,26 @@ function createReportExportData(
     return { title: `Stato patrimoniale ${year}`, headers, rows }
   }
   if (view === 'ce') {
+    if (data.isPrivateEntity) {
+      const statement = data.privateIncomeStatement
+      const rows: string[][] = []
+      const addGroups = (title: string, groups: PrivateIncomeStatement['incomeGroups']) => {
+        rows.push([title, ''])
+        groups.forEach((group) => {
+          rows.push([group.title, euro.format(group.total)])
+          group.rows.forEach((row) => rows.push([row.conto, euro.format(row.importo)]))
+        })
+      }
+      addGroups('Entrate', statement.incomeGroups)
+      addGroups('Uscite', statement.expenseGroups)
+      rows.push(
+        ['Totale entrate', euro.format(statement.incomeTotal)],
+        ['Totale uscite', euro.format(statement.expenseTotal)],
+        ['Risultato dell’anno', euro.format(statement.result)],
+      )
+      return { title: `Riepilogo personale ${year}`, headers: ['Voce', 'Esercizio'], rows }
+    }
+
     const statement = data.incomeStatement
     const rows: string[][] = []
     statement.sections.filter((section) => section.items.length > 0).forEach((section) => {

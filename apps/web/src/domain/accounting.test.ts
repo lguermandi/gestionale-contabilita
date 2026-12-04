@@ -322,6 +322,25 @@ describe('motore contabile', () => {
     expect(report.statoPatrimoniale.totalePassivita).toBe(125)
   })
 
+  it('mantiene separate le componenti dello stesso conto assegnate a gestioni diverse', () => {
+    const report = buildAccountingReports([{
+      id: 'financial-and-operating-income',
+      data: '2026-01-01',
+      totale: 100,
+      movimenti: [
+        { conto: 'Banca', descrizione: '', gestione: '', dare: 100, avere: 0 },
+        { conto: 'Entrate diverse', descrizione: '', gestione: 'Tipica', dare: 0, avere: 70 },
+        { conto: 'Entrate diverse', descrizione: '', gestione: 'Finanziaria', dare: 0, avere: 30 },
+      ],
+    }])
+
+    expect(report.contoEconomico.righe).toEqual([
+      { conto: 'Entrate diverse', gestione: 'Finanziaria', ricavi: 30, costi: 0, saldo: 30 },
+      { conto: 'Entrate diverse', gestione: 'Tipica', ricavi: 70, costi: 0, saldo: 70 },
+    ])
+    expect(report.contoEconomico.ricavi).toBe(100)
+  })
+
   it('riporta lo sbilancio effettivo senza creare scritture di quadratura artificiali', () => {
     const reports = buildAccountingReports([{
       id: 'unbalanced',

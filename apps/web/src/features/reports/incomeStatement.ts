@@ -36,6 +36,20 @@ export interface IncomeStatement {
   netResult: number
 }
 
+export interface PrivateIncomeGroup {
+  title: string
+  rows: IncomeStatementRow[]
+  total: number
+}
+
+export interface PrivateIncomeStatement {
+  incomeGroups: PrivateIncomeGroup[]
+  expenseGroups: PrivateIncomeGroup[]
+  incomeTotal: number
+  expenseTotal: number
+  result: number
+}
+
 const itemSchema = [
   { section: 'A', code: '1', title: 'Ricavi delle vendite e delle prestazioni' },
   { section: 'A', code: '2', title: 'Variazioni delle rimanenze di prodotti in corso, semilavorati e finiti' },
@@ -119,18 +133,73 @@ export function buildIncomeStatement(rows: MonthlyIncomeLine[]): IncomeStatement
   }
 }
 
-function aggregateIncomeRows(rows: MonthlyIncomeLine[]) {
-  const accounts = new Map<string, { saldo: number; gestioni: Set<string> }>()
-  rows.forEach((row) => {
-    const account = accounts.get(row.conto) ?? { saldo: 0, gestioni: new Set<string>() }
-    account.saldo += Math.round((row.costi - row.ricavi + Number.EPSILON) * 100)
-    if (row.gestione.trim()) account.gestioni.add(row.gestione.trim())
-    accounts.set(row.conto, account)
+export function buildPrivateIncomeStatement(rows: MonthlyIncomeLine[]): PrivateIncomeStatement {
+  const statement = buildIncomeStatement(rows)
+  const incomeGroups = new Map<string, IncomeStatementRow[]>()
+  const expenseGroups = new Map<string, IncomeStatementRow[]>()
+  const accountRows = statement.sections.flatMap((section) => section.items.flatMap((item) => item.rows.map((row) => ({
+    section: section.code,
+    row,
+  }))))
+
+  accountRows.forEach(({ section, row }) => {
+    if (row.side === 'positive') {
+      const title = section === 'C' || section === 'D' ? 'Proventi finanziari' : 'Altre entrate'
+      addToGroup(incomeGroups, title, row)
+      return
+    }
+
+    const title = section === 'C' || section === 'D' ? 'Spese finanziarie' : classifyPrivateExpense(row.conto)
+    addToGroup(expenseGroups, title, row)
   })
 
-  return [...accounts.entries()].map(([conto, account]) => ({
-    conto,
-    gestione: account.gestioni.size === 1 ? [...account.gestioni][0] : '',
+  const makeGroups = (groups: Map<string, IncomeStatementRow[]>, order: string[]) => order
+    .map((title) => {
+      const groupRows = groups.get(title) ?? []
+      return {
+        title,
+        rows: groupRows,
+        total: roundAmount(groupRows.reduce((sum, row) => sum + row.importo, 0)),
+      }
+    })
+    .filter((group) => group.rows.length > 0)
+
+  const allIncomeRows = [...incomeGroups.values()].flat()
+  const allExpenseRows = [...expenseGroups.values()].flat()
+  const incomeTotal = roundAmount(allIncomeRows.reduce((sum, row) => sum + row.importo, 0))
+  const expenseTotal = roundAmount(allExpenseRows.reduce((sum, row) => sum + row.importo, 0))
+
+  return {
+    incomeGroups: makeGroups(incomeGroups, ['Altre entrate', 'Proventi finanziari']),
+    expenseGroups: makeGroups(expenseGroups, [
+      'Casa e utenze',
+      'Spese quotidiane',
+      'Trasporti',
+      'Salute e benessere',
+      'Tempo libero e viaggi',
+      'Imposte e oneri',
+      'Spese finanziarie',
+      'Altre uscite',
+    ]),
+    incomeTotal,
+    expenseTotal,
+    result: roundAmount(incomeTotal - expenseTotal),
+  }
+}
+
+function aggregateIncomeRows(rows: MonthlyIncomeLine[]) {
+  const accounts = new Map<string, { conto: string; gestione: string; saldo: number }>()
+  rows.forEach((row) => {
+    const gestioneKey = normalize(row.gestione)
+    const key = `${row.conto}\u0000${gestioneKey}`
+    const account = accounts.get(key) ?? { conto: row.conto, gestione: row.gestione.trim(), saldo: 0 }
+    account.saldo += Math.round((row.costi - row.ricavi + Number.EPSILON) * 100)
+    accounts.set(key, account)
+  })
+
+  return [...accounts.values()].map((account) => ({
+    conto: account.conto,
+    gestione: account.gestione,
     ricavi: Math.max(-account.saldo, 0) / 100,
     costi: Math.max(account.saldo, 0) / 100,
     saldo: -account.saldo / 100,
@@ -148,13 +217,16 @@ function addRow(
   if (!item) throw new Error(`Voce del conto economico non riconosciuta: ${itemCode}`)
   const key = `${item.section}:${item.code}`
   const itemRows = amounts.get(key) ?? []
-  itemRows.push({ conto: row.conto, importo, side })
+  const existing = itemRows.find((itemRow) => itemRow.conto === row.conto && itemRow.side === side)
+  if (existing) existing.importo = roundAmount(existing.importo + importo)
+  else itemRows.push({ conto: row.conto, importo, side })
   amounts.set(key, itemRows)
 }
 
 function classifyAccount(conto: string, side: IncomeStatementSide, gestione = ''): ItemCode {
   const name = normalize(conto)
   const isPositive = side === 'positive'
+  if (isPositive && normalize(gestione) === 'finanziaria') return '16'
   if (/impost[ae].*(reddito|esercizio)|ires|irpef|irap/.test(name)) return '20'
   if (/cambio|cambi/.test(name) && /utile|perdita|onere|provento/.test(name)) return '17-bis'
   if (/partecipaz|attivit[ae] finanziari|titoli|strumenti finanziari/.test(name)) {
@@ -165,8 +237,6 @@ function classifyAccount(conto: string, side: IncomeStatementSide, gestione = ''
   if (isPositive && /interess|provent.*finanziar|rendiment/.test(name)) return '16'
   if (!isPositive && /interess|oneri finanziar|commission.*bancar|spese bancar/.test(name)) return '17'
   if (!isPositive && /rivalutaz/.test(name)) return '19'
-  if (isPositive && /finanziar/.test(normalize(gestione))) return '16'
-
   if (isPositive) {
     if (/variaz.*rimanenz|rimanenz/.test(name)) return '2'
     if (/lavor[oi].*corso|commess/.test(name)) return '3'
@@ -185,6 +255,25 @@ function classifyAccount(conto: string, side: IncomeStatementSide, gestione = ''
   if (/serviz|consulenz|utenze|telefon|pubblicit|assicuraz|profession/.test(name)) return '7'
   if (/rivalutaz/.test(name)) return '18'
   return '14'
+}
+
+function addToGroup(groups: Map<string, IncomeStatementRow[]>, title: string, row: IncomeStatementRow) {
+  const groupRows = groups.get(title) ?? []
+  const existing = groupRows.find((item) => item.conto === row.conto && item.side === row.side)
+  if (existing) existing.importo = roundAmount(existing.importo + row.importo)
+  else groupRows.push(row)
+  groups.set(title, groupRows)
+}
+
+function classifyPrivateExpense(conto: string) {
+  const name = normalize(conto)
+  if (/affitt|casa|condomini|utenze|bollett/.test(name)) return 'Casa e utenze'
+  if (/spesa|aliment|supermerc|caffetter|ristorant|bar\b|generi alimentari/.test(name)) return 'Spese quotidiane'
+  if (/trasport|carbur|benzina|auto\b|moto\b|parchegg|pedagg/.test(name)) return 'Trasporti'
+  if (/salute|medic|farmac|dentist|visita/.test(name)) return 'Salute e benessere'
+  if (/viagg|vacanz|tempo libero|sport|hobby|cinema|teatro|regal/.test(name)) return 'Tempo libero e viaggi'
+  if (/impost|tass|tribut|bollo|sanzion/.test(name)) return 'Imposte e oneri'
+  return 'Altre uscite'
 }
 
 function normalize(value: string) {

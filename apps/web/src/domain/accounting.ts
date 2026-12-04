@@ -391,7 +391,7 @@ export function validateTransaction(transaction: Pick<LedgerTransaction, 'data' 
 export function buildAccountingReports(transactions: LedgerTransaction[], openingBalances: BalanceOpening[] = []): AccountingReports {
   const accounts = new Map<string, { dare: number; avere: number }>()
   const patrimonialBalances = new Map<string, number>()
-  const incomeByAccount = new Map<string, { gestioni: Set<string>; saldo: number }>()
+  const incomeByAccount = new Map<string, { conto: string; gestione: string; saldo: number }>()
   const dailyCashChanges = new Map<string, number>()
   const managements = new Set<string>()
   const unbalancedTransactions: Array<{ id: string; data: string; differenza: number }> = []
@@ -425,10 +425,10 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
       if (movement.gestione.trim() && !isEquityAccount(accountName)) {
         const management = movement.gestione.trim()
         managements.add(management)
-        const income = incomeByAccount.get(accountName) ?? { gestioni: new Set<string>(), saldo: 0 }
-        income.gestioni.add(management)
+        const incomeKey = `${accountName}\u0000${management.toLocaleLowerCase('it')}`
+        const income = incomeByAccount.get(incomeKey) ?? { conto: accountName, gestione: management, saldo: 0 }
         income.saldo += debit - credit
-        incomeByAccount.set(accountName, income)
+        incomeByAccount.set(incomeKey, income)
       } else {
         patrimonialBalances.set(accountName, (patrimonialBalances.get(accountName) ?? 0) + debit - credit)
       }
@@ -458,15 +458,15 @@ export function buildAccountingReports(transactions: LedgerTransaction[], openin
     }))
     .sort((left, right) => left.conto.localeCompare(right.conto, 'it'))
 
-  const righe = [...incomeByAccount.entries()]
-    .map(([conto, income]) => ({
-      conto,
-      gestione: income.gestioni.size === 1 ? [...income.gestioni][0] : '',
+  const righe = [...incomeByAccount.values()]
+    .map((income) => ({
+      conto: income.conto,
+      gestione: income.gestione,
       ricavi: fromCents(Math.max(-income.saldo, 0)),
       costi: fromCents(Math.max(income.saldo, 0)),
       saldo: fromCents(-income.saldo),
     }))
-    .sort((left, right) => left.conto.localeCompare(right.conto, 'it'))
+    .sort((left, right) => left.conto.localeCompare(right.conto, 'it') || left.gestione.localeCompare(right.gestione, 'it'))
   const ricaviCents = righe.reduce((sum, line) => sum + toCents(line.ricavi), 0)
   const costiCents = righe.reduce((sum, line) => sum + toCents(line.costi), 0)
   const utileCents = ricaviCents - costiCents

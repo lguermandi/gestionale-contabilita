@@ -198,6 +198,50 @@ export function formatItalianNumber(value: number, maximumFractionDigits = 2) {
   return new Intl.NumberFormat('it-IT', { maximumFractionDigits, minimumFractionDigits: 2 }).format(value)
 }
 
+export function calculateIrpefByBrackets(income: number, brackets: PrivateEmploymentTaxBracket[]) {
+  const taxableIncome = Math.max(0, Number.isFinite(income) ? income : 0)
+  const normalizedBrackets = brackets
+    .filter((bracket) => bracket.limite === null || (Number.isFinite(bracket.limite) && bracket.limite > 0))
+    .map((bracket) => ({
+      limite: bracket.limite,
+      aliquota: Math.min(100, Math.max(0, Number.isFinite(bracket.aliquota) ? bracket.aliquota : 0)),
+    }))
+    .sort((left, right) => (left.limite ?? Infinity) - (right.limite ?? Infinity))
+  const usableBrackets = normalizedBrackets.length
+    ? normalizedBrackets
+    : DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG.scaglioniIrpef
+  let tax = 0
+  let previousLimit = 0
+  usableBrackets.forEach((bracket) => {
+    const limit = bracket.limite ?? Infinity
+    const amount = Math.max(0, Math.min(taxableIncome, limit) - previousLimit)
+    tax += amount * bracket.aliquota / 100
+    previousLimit = Math.min(taxableIncome, limit)
+  })
+  if (taxableIncome > previousLimit) {
+    tax += (taxableIncome - previousLimit) * usableBrackets[usableBrackets.length - 1].aliquota / 100
+  }
+  return roundEuro(tax)
+}
+
+export function calculateEmploymentIncomeDeduction(
+  income: number,
+  days: number,
+  irpefCap = calculateIrpefByBrackets(income, DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG.scaglioniIrpef),
+) {
+  const taxableIncome = Math.max(0, Number.isFinite(income) ? income : 0)
+  const eligibleDays = Math.min(365, Math.max(0, Number.isFinite(days) ? days : 0))
+  let annualDeduction = 0
+  if (taxableIncome <= 15_000) {
+    annualDeduction = 1_955
+  } else if (taxableIncome <= 28_000) {
+    annualDeduction = 1_910 + 1_190 * (28_000 - taxableIncome) / 13_000
+  } else if (taxableIncome <= 50_000) {
+    annualDeduction = 1_910 * (50_000 - taxableIncome) / 22_000
+  }
+  return roundEuro(Math.min(Math.max(0, irpefCap), annualDeduction * eligibleDays / 365))
+}
+
 export function calculatePrivateEmploymentTax(
   transactions: LedgerTransaction[],
   year: number,
@@ -248,37 +292,11 @@ export function calculatePrivateEmploymentTax(
   const ritenuteSubite = round([...contiRitenute]
     .reduce((sum, account) => sum + (annualWithholdingFlows.get(account) ?? 0), 0))
 
-  const brackets = config.scaglioniIrpef
-    .filter((bracket) => bracket.limite === null || (Number.isFinite(bracket.limite) && bracket.limite > 0))
-    .map((bracket) => ({
-      limite: bracket.limite,
-      aliquota: Math.min(100, Math.max(0, Number.isFinite(bracket.aliquota) ? bracket.aliquota : 0)),
-    }))
-    .sort((left, right) => (left.limite ?? Infinity) - (right.limite ?? Infinity))
-  const usableBrackets = brackets.length ? brackets : DEFAULT_PRIVATE_EMPLOYMENT_TAX_CONFIG.scaglioniIrpef
-  let irpefLorda = 0
-  let limitePrecedente = 0
-  usableBrackets.forEach((bracket) => {
-    const limite = bracket.limite ?? Infinity
-    const quota = Math.max(0, Math.min(redditoLavoro, limite) - limitePrecedente)
-    irpefLorda += quota * bracket.aliquota / 100
-    limitePrecedente = Math.min(redditoLavoro, limite)
-  })
-  if (redditoLavoro > limitePrecedente) {
-    irpefLorda += (redditoLavoro - limitePrecedente) * usableBrackets[usableBrackets.length - 1].aliquota / 100
-  }
-  irpefLorda = round(irpefLorda)
-
-  const giorniDetrazione = Math.min(365, Math.max(0, Number(config.giorniDetrazione) || 0))
-  let detrazioneAnnuale = 0
-  if (redditoLavoro <= 15_000) {
-    detrazioneAnnuale = 1_955
-  } else if (redditoLavoro <= 28_000) {
-    detrazioneAnnuale = 1_910 + 1_190 * (28_000 - redditoLavoro) / 13_000
-  } else if (redditoLavoro <= 50_000) {
-    detrazioneAnnuale = 1_910 * (50_000 - redditoLavoro) / 22_000
-  }
-  const detrazioneLavoro = round(Math.min(irpefLorda, detrazioneAnnuale * giorniDetrazione / 365))
+  const irpefLorda = calculateIrpefByBrackets(redditoLavoro, config.scaglioniIrpef)
+  const detrazioneLavoro = round(Math.min(
+    irpefLorda,
+    calculateEmploymentIncomeDeduction(redditoLavoro, config.giorniDetrazione),
+  ))
   const regionalRate = Math.min(100, Math.max(0, Number(config.aliquotaRegionale) || 0))
   const municipalRate = Math.min(100, Math.max(0, Number(config.aliquotaComunale) || 0))
   const addizionaleRegionale = round(redditoLavoro * regionalRate / 100)

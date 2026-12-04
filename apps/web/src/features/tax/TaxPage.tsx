@@ -19,6 +19,11 @@ import {
   formatItalianNumber,
   type PrivateEmploymentTaxConfig,
 } from '../../domain/tax'
+import {
+  calculatePrivateTaxReturn,
+  DEFAULT_PRIVATE_TAX_RETURN_INPUTS,
+  type PrivateTaxReturnInputs,
+} from '../../domain/taxReturn'
 import type { PayslipResult } from '../../domain/payroll'
 import { useEntityStore } from '../../stores/entityStore'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
@@ -38,14 +43,87 @@ interface LocalTaxData {
   paidIds: string[]
   manualDeadlines: ManualTaxDeadline[]
   ricaviPerAteco: Record<string, number>
+  dichiarazione730: PrivateTaxReturnInputs
 }
 
-const emptyLocalTaxData: LocalTaxData = { paidIds: [], manualDeadlines: [], ricaviPerAteco: {} }
+const emptyLocalTaxData: LocalTaxData = {
+  paidIds: [],
+  manualDeadlines: [],
+  ricaviPerAteco: {},
+  dichiarazione730: DEFAULT_PRIVATE_TAX_RETURN_INPUTS,
+}
 const defaultNotificationSettings: TaxNotificationSettings = { email: '', daysBefore: 14, enabled: false }
+const taxReturnDeductionFields: Array<{ key: keyof PrivateTaxReturnInputs; label: string; help?: string }> = [
+  { key: 'altriRedditiImponibili', label: 'Altri redditi imponibili da aggiungere (€)', help: 'Inserisci redditi ordinari non già inclusi nei conti da lavoro.' },
+  { key: 'contributiPrevidenzialiDeducibili', label: 'Contributi previdenziali deducibili (€)', help: 'Escludi gli importi già dedotti dal datore di lavoro o dalla CU.' },
+  { key: 'previdenzaComplementare', label: 'Previdenza complementare versata (€)' },
+  { key: 'assegniExConiuge', label: 'Assegni periodici all’ex coniuge (€)', help: 'Non includere la quota destinata ai figli.' },
+]
+const taxReturnExpenseFields: Array<{ key: keyof PrivateTaxReturnInputs; label: string; help?: string }> = [
+  { key: 'speseSanitarie', label: 'Spese sanitarie nette (€)', help: 'Al netto di rimborsi; applica la franchigia di 129,11 €.' },
+  { key: 'interessiMutuoPrimaCasa', label: 'Interessi mutuo prima casa (€)', help: 'Il calcolo applica il limite di spesa di 4.000 €.' },
+  { key: 'premiAssicurativiAmmessi', label: 'Premi assicurativi ammissibili (€)', help: 'Importo ammesso per polizze vita/infortuni, limite ordinario 530 €.' },
+  { key: 'speseScuola', label: 'Spese scolastiche (€)', help: '1.000 € per studente; inserisci anche il numero di studenti.' },
+  { key: 'speseUniversitarieAmmesse', label: 'Spese universitarie ammesse (€)', help: 'Inserisci l’importo già verificato entro il limite ministeriale applicabile.' },
+  { key: 'speseFunebri', label: 'Spese funebri (€)', help: 'Limite di 1.550 € per evento; inserisci il numero di eventi.' },
+  { key: 'speseSportFigli', label: 'Spese sportive figli (€)', help: 'Limite di 210 € per ragazzo avente i requisiti.' },
+  { key: 'speseVeterinarie', label: 'Spese veterinarie (€)', help: 'Franchigia 129,11 € e limite di spesa 550 €.' },
+  { key: 'speseTrasportoPubblico', label: 'Abbonamenti trasporto pubblico (€)', help: 'Limite ordinario di spesa 250 €.' },
+  { key: 'speseAsiloNido', label: 'Spese asilo nido (€)', help: 'Limite di 632 € per figlio.' },
+  { key: 'donazioniEts', label: 'Donazioni ETS ammissibili (€)', help: 'Il calcolo confronta detrazione del 30% (fino a 30.000 €) e deduzione.' },
+  { key: 'donazioniOdv', label: 'Donazioni a organizzazioni di volontariato (€)', help: 'Il calcolo confronta detrazione del 35% (fino a 30.000 €) e deduzione.' },
+  { key: 'donazioniPartiti', label: 'Donazioni a partiti politici (€)', help: 'Detrazione del 26%, entro i requisiti e il limite di 30.000 €.' },
+  { key: 'quotaAnnuaBonusEdilizi', label: 'Quota annua bonus edilizi (€)', help: 'Inserisci la rata d’imposta già determinata per l’anno, non l’intera spesa.' },
+  { key: 'altreDetrazioniCalcolate', label: 'Altre detrazioni già calcolate (€)', help: 'Ad esempio detrazioni per familiari a carico o crediti da dichiarazione precedente.' },
+]
+const taxReturnCountFields: Array<{ key: keyof PrivateTaxReturnInputs; label: string }> = [
+  { key: 'numeroStudenti', label: 'Studenti (scuola)' },
+  { key: 'numeroFunerali', label: 'Eventi funebri' },
+  { key: 'numeroFigliSport', label: 'Ragazzi sport' },
+  { key: 'numeroFigliAsiloNido', label: 'Figli al nido' },
+  { key: 'numeroFigliACarico', label: 'Figli fiscalmente a carico' },
+]
 
 function parseItalianTaxNumber(value: string) {
-  const parsed = Number(value.trim().replace(/\./g, '').replace(',', '.'))
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  const normalized = value.trim().replace(/\./g, '').replace(',', '.')
+  if (!normalized || !/^\d*\.?\d*$/.test(normalized)) return null
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
+function ItalianAmountInput({
+  label,
+  value,
+  onChange,
+  help,
+}: {
+  label: string
+  value: number
+  onChange: (value: number) => void
+  help?: string
+}) {
+  const [draft, setDraft] = useState(() => formatItalianNumber(value))
+
+  return (
+    <label className="block text-sm text-stone-700">
+      {label}
+      <input
+        className={inputClass}
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          const parsed = parseItalianTaxNumber(event.target.value)
+          if (parsed !== null) onChange(parsed)
+        }}
+        onBlur={() => {
+          setDraft(formatItalianNumber(value))
+        }}
+      />
+      {help && <span className="mt-1 block text-xs text-stone-500">{help}</span>}
+    </label>
+  )
 }
 
 function AccountMultiSelect({
@@ -98,6 +176,12 @@ function readLocalTaxData(key: string) {
         paidIds: Array.isArray(parsed.paidIds) ? parsed.paidIds.filter((id): id is string => typeof id === 'string') : [],
         manualDeadlines: Array.isArray(parsed.manualDeadlines) ? parsed.manualDeadlines : [],
         ricaviPerAteco: parsed.ricaviPerAteco && typeof parsed.ricaviPerAteco === 'object' ? parsed.ricaviPerAteco : {},
+        dichiarazione730: {
+          ...DEFAULT_PRIVATE_TAX_RETURN_INPUTS,
+          ...(parsed.dichiarazione730 && typeof parsed.dichiarazione730 === 'object'
+            ? parsed.dichiarazione730 as Partial<PrivateTaxReturnInputs>
+            : {}),
+        },
       },
       error: '',
     }
@@ -332,6 +416,10 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
     () => calculatePrivateEmploymentTax(allTransactions, year, employmentTaxConfig),
     [allTransactions, employmentTaxConfig, year],
   )
+  const taxReturnEstimate = useMemo(
+    () => calculatePrivateTaxReturn(employmentTaxEstimate, employmentTaxConfig, localData.dichiarazione730),
+    [employmentTaxConfig, employmentTaxEstimate, localData.dichiarazione730],
+  )
   const calendar = useMemo(() => buildTaxCalendar(year, profile.regimeFiscale, profile.periodoIva, {
     preview: taxPreview,
     manualDeadlines: localData.manualDeadlines,
@@ -462,6 +550,13 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
     } catch (error) {
       setStorageError(error instanceof Error ? error.message : 'Impossibile salvare i dati fiscali locali.')
     }
+  }
+
+  function updateTaxReturnInput(key: keyof PrivateTaxReturnInputs, value: number) {
+    updateLocalData((current) => ({
+      ...current,
+      dichiarazione730: { ...current.dichiarazione730, [key]: value },
+    }))
   }
 
   async function savePrivateEmploymentConfig() {
@@ -806,14 +901,16 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
                 <input className={inputClass} type="number" min="0" max="365" step="1" value={employmentTaxConfig.giorniDetrazione}
                   onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, giorniDetrazione: Math.min(365, Math.max(0, Number(event.target.value) || 0)) }))} />
               </label>
-              <label className="block text-sm text-stone-700">Addizionale regionale (%)
-                <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(employmentTaxConfig.aliquotaRegionale)}
-                  onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaRegionale: Math.min(100, parseItalianTaxNumber(event.target.value)) }))} />
-              </label>
-              <label className="block text-sm text-stone-700">Addizionale comunale (%)
-                <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(employmentTaxConfig.aliquotaComunale)}
-                  onChange={(event) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaComunale: Math.min(100, parseItalianTaxNumber(event.target.value)) }))} />
-              </label>
+              <ItalianAmountInput
+                label="Addizionale regionale (%)"
+                value={employmentTaxConfig.aliquotaRegionale}
+                onChange={(value) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaRegionale: Math.min(100, value) }))}
+              />
+              <ItalianAmountInput
+                label="Addizionale comunale (%)"
+                value={employmentTaxConfig.aliquotaComunale}
+                onChange={(value) => setEmploymentTaxConfig((current) => ({ ...current, aliquotaComunale: Math.min(100, value) }))}
+              />
             </div>
 
             <div className="mt-4 border-t border-stone-200 pt-4">
@@ -838,25 +935,27 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
               <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {employmentTaxConfig.scaglioniIrpef.map((bracket, index) => (
                   <div key={index} className="grid grid-cols-2 gap-2 border border-stone-200 p-3">
-                    <label className="block text-sm text-stone-700">Aliquota {index + 1}° scaglione (%)
-                      <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(bracket.aliquota)}
-                        onChange={(event) => setEmploymentTaxConfig((current) => ({
+                    <ItalianAmountInput
+                      label={`Aliquota ${index + 1}° scaglione (%)`}
+                      value={bracket.aliquota}
+                      onChange={(value) => setEmploymentTaxConfig((current) => ({
+                        ...current,
+                        scaglioniIrpef: current.scaglioniIrpef.map((item, itemIndex) => itemIndex === index
+                          ? { ...item, aliquota: Math.min(100, value) }
+                          : item),
+                      }))}
+                    />
+                    {index < employmentTaxConfig.scaglioniIrpef.length - 1 ? (
+                      <ItalianAmountInput
+                        label="Reddito fino a (€)"
+                        value={bracket.limite ?? 0}
+                        onChange={(value) => setEmploymentTaxConfig((current) => ({
                           ...current,
                           scaglioniIrpef: current.scaglioniIrpef.map((item, itemIndex) => itemIndex === index
-                            ? { ...item, aliquota: Math.min(100, parseItalianTaxNumber(event.target.value)) }
+                            ? { ...item, limite: value }
                             : item),
-                        }))} />
-                    </label>
-                    {index < employmentTaxConfig.scaglioniIrpef.length - 1 ? (
-                      <label className="block text-sm text-stone-700">Reddito fino a (€)
-                        <input className={inputClass} type="text" inputMode="decimal" value={formatItalianNumber(bracket.limite ?? 0)}
-                          onChange={(event) => setEmploymentTaxConfig((current) => ({
-                            ...current,
-                            scaglioniIrpef: current.scaglioniIrpef.map((item, itemIndex) => itemIndex === index
-                              ? { ...item, limite: parseItalianTaxNumber(event.target.value) }
-                              : item),
-                          }))} />
-                      </label>
+                        }))}
+                      />
                     ) : <p className="self-center text-xs text-stone-500">Reddito oltre l’ultima soglia</p>}
                   </div>
                 ))}
@@ -883,6 +982,135 @@ function TaxPageContent({ year, localStorageKey }: { year: number; localStorageK
             </button>
             <span className="text-xs text-stone-500">Aggiunge una verifica 730 / accantonamento al calendario personale.</span>
           </div>
+        </section>
+      )}
+
+      {isPrivateEntity && (
+        <section className="mb-6 border border-stone-300 bg-white p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-stone-950">Simulazione dichiarazione dei redditi · tipo 730</h2>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-stone-600">
+                Stima personale dell’IRPEF netta, delle principali deduzioni/detrazioni e del possibile saldo per {year}. I dati inseriti sono salvati su questo dispositivo e per questa entità/esercizio.
+              </p>
+            </div>
+            <span className="border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">Non è un modello fiscale</span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Reddito imponibile stimato</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(taxReturnEstimate.redditoImponibile)}</p>
+              <p className="mt-1 text-xs text-stone-500">Reddito complessivo {euro.format(taxReturnEstimate.redditoComplessivo)}</p>
+            </article>
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Deduzioni applicate</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(taxReturnEstimate.totaleDeduzioni)}</p>
+              <p className="mt-1 text-xs text-stone-500">Riduzione del reddito imponibile</p>
+            </article>
+            <article className="border border-stone-200 bg-stone-50 p-4">
+              <p className="text-sm text-stone-600">Detrazioni applicate</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(taxReturnEstimate.detrazioniApplicate)}</p>
+              <p className="mt-1 text-xs text-stone-500">Richieste {euro.format(taxReturnEstimate.totaleDetrazioniRichieste)} · non capienti {euro.format(taxReturnEstimate.detrazioniNonCapienti)}</p>
+            </article>
+            <article className={`border p-4 ${taxReturnEstimate.tipoSaldo === 'possibile_versamento' ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'}`}>
+              <p className="text-sm text-stone-700">Saldo dichiarativo stimato</p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-stone-950">{euro.format(taxReturnEstimate.saldoStimato)}</p>
+              <p className="mt-1 text-xs text-stone-700">
+                {taxReturnEstimate.tipoSaldo === 'possibile_rimborso'
+                  ? 'Possibile credito / rimborso'
+                  : taxReturnEstimate.tipoSaldo === 'possibile_versamento'
+                    ? 'Possibile importo da versare'
+                    : 'Imposta e ritenute in pareggio'}
+              </p>
+            </article>
+          </div>
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <article className="border border-stone-200 p-4">
+              <h3 className="font-semibold text-stone-900">Determinazione dell’imposta</h3>
+              <dl className="mt-2 space-y-1 text-sm">
+                <div className="flex justify-between gap-3"><dt>IRPEF lorda</dt><dd className="font-medium tabular-nums">{euro.format(taxReturnEstimate.irpefLorda)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Detrazione lavoro dipendente</dt><dd className="font-medium tabular-nums">− {euro.format(taxReturnEstimate.detrazioneLavoro)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Addizionale regionale / comunale</dt><dd className="font-medium tabular-nums">{euro.format(taxReturnEstimate.addizionaleRegionale + taxReturnEstimate.addizionaleComunale)}</dd></div>
+                <div className="flex justify-between gap-3 border-t border-stone-200 pt-1"><dt>Imposta netta stimata</dt><dd className="font-semibold tabular-nums">{euro.format(taxReturnEstimate.impostaTotaleStimata)}</dd></div>
+                <div className="flex justify-between gap-3"><dt>Ritenute e acconti</dt><dd className="font-medium tabular-nums">− {euro.format(taxReturnEstimate.ritenuteEAcconti)}</dd></div>
+              </dl>
+            </article>
+            <article className="border border-stone-200 p-4">
+              <h3 className="font-semibold text-stone-900">Deduzioni e detrazioni considerate</h3>
+              <div className="mt-2 max-h-48 space-y-2 overflow-auto text-sm">
+                {taxReturnEstimate.deduzioni.filter((line) => line.importo > 0).map((line) => (
+                  <p key={line.label} className="flex justify-between gap-3"><span>{line.label}</span><strong className="shrink-0 tabular-nums">{euro.format(line.importo)}</strong></p>
+                ))}
+                {taxReturnEstimate.detrazioniSpese.filter((line) => line.importo > 0).map((line) => (
+                  <p key={line.label} className="flex justify-between gap-3"><span>{line.label} · {formatItalianNumber(line.aliquota)}%</span><strong className="shrink-0 tabular-nums">{euro.format(line.importo)}</strong></p>
+                ))}
+                {!taxReturnEstimate.deduzioni.some((line) => line.importo > 0)
+                  && !taxReturnEstimate.detrazioniSpese.some((line) => line.importo > 0)
+                  && <p className="text-stone-500">Nessuna spesa agevolabile inserita.</p>}
+              </div>
+            </article>
+          </div>
+
+          {taxReturnEstimate.avvisi.length > 0 && (
+            <ul className="mt-4 list-disc space-y-1 border-l-2 border-amber-300 pl-5 text-sm leading-5 text-amber-900" role="status">
+              {taxReturnEstimate.avvisi.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          )}
+
+          <details className="mt-4 border border-stone-200 p-4" open>
+            <summary className="cursor-pointer font-semibold text-stone-900">Inserisci redditi, deduzioni e spese agevolabili</summary>
+            <p className="mt-2 text-xs leading-5 text-stone-600">
+              Inserisci importi annui effettivamente sostenuti e rimasti a tuo carico. Le detrazioni per familiari e altri casi particolari vanno inserite come importo già calcolato; verifica requisiti, ricevute e regole dell’anno con CAF/commercialista.
+            </p>
+            <h3 className="mt-4 text-sm font-semibold text-stone-900">Redditi e deduzioni dal reddito</h3>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {taxReturnDeductionFields.map((field) => (
+                <ItalianAmountInput
+                  key={field.key}
+                  label={field.label}
+                  help={field.help}
+                  value={localData.dichiarazione730[field.key]}
+                  onChange={(value) => updateTaxReturnInput(field.key, value)}
+                />
+              ))}
+            </div>
+            <h3 className="mt-4 text-sm font-semibold text-stone-900">Detrazioni e altre tax expenditures</h3>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {taxReturnExpenseFields.map((field) => (
+                <ItalianAmountInput
+                  key={field.key}
+                  label={field.label}
+                  help={field.help}
+                  value={localData.dichiarazione730[field.key]}
+                  onChange={(value) => updateTaxReturnInput(field.key, value)}
+                />
+              ))}
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              {taxReturnCountFields.map((field) => (
+                <label key={field.key} className="block text-sm text-stone-700">{field.label}
+                  <input
+                    className={inputClass}
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={localData.dichiarazione730[field.key]}
+                    onChange={(event) => updateTaxReturnInput(
+                      field.key,
+                      Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                    )}
+                  />
+                </label>
+              ))}
+              <ItalianAmountInput
+                label="Altre ritenute e acconti (€)"
+                value={localData.dichiarazione730.altreRitenuteEAcconti}
+                onChange={(value) => updateTaxReturnInput('altreRitenuteEAcconti', value)}
+              />
+            </div>
+          </details>
         </section>
       )}
 

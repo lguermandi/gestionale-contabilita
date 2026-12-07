@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { archiveInvoice, createAccountingEntity, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, fetchEntities, fetchExpenses, fetchInvoices, fetchSuppliers, fetchTransactionHistory, fetchTransactions, getWorkspaceSetupStatus, initializeWorkspace, issueCreditNote, issueExpense, issueInvoice, loginToGas, logoutFromGas, registerDocumentPayment, saveCustomer, saveSupplier, saveTransaction } from './ledgerApi'
+import { archiveInvoice, confirmRecurringInvoiceDraft, createAccountingEntity, deleteAccountingModuleRecord, deleteRecurringInvoiceDraft, deleteRecurringInvoiceRule, fetchAccountingAuditLog, fetchAccountingClosureRecords, fetchAccountingLockConfig, fetchAccountingModuleRecords, fetchAllExpenses, fetchAllInvoices, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, fetchDueRecurringInvoices, fetchEntities, fetchExpenses, fetchInvoiceExportPage, fetchInvoices, fetchRecurringInvoiceDrafts, fetchRecurringInvoiceRules, fetchSuppliers, fetchTransactionHistory, fetchTransactions, getWorkspaceSetupStatus, initializeWorkspace, issueCreditNote, issueExpense, issueInvoice, loginToGas, logoutFromGas, registerDocumentPayment, runRecurringInvoices, saveAccountingClosureRecord, saveAccountingLockConfig, saveAccountingModuleRecord, saveCustomer, saveRecurringInvoiceRule, saveSupplier, saveTransaction } from './ledgerApi'
 import type { LedgerTransaction } from '../domain/accounting'
+import type { RecurringInvoiceRule } from '../domain/clientBilling'
 import type { CreditNoteDraft, InvoiceCustomer, InvoiceDraft } from '../domain/invoicing'
 import type { ExpenseDraft } from '../domain/expenses'
 
@@ -131,6 +132,129 @@ describe('client API GAS', () => {
     })
   })
 
+  it('espone i moduli contabili, le chiusure, il lock date e gli sblocchi amministrativi', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(
+      JSON.stringify({ status: 200, data: [] }),
+      { headers: { 'Content-Type': 'application/json' } },
+    ))
+    vi.stubGlobal('fetch', fetchMock)
+    const record = { id: '00000000-0000-4000-8000-000000000008', stato: 'attivo' }
+    const config = { lockedUntilDate: '2026-03-31', lockedPeriods: ['2026-05'], lockedYears: [2025] }
+    const closure = { id: record.id, esercizio: 2025, stato: 'chiusa' as const }
+    const unlock = { motivazione: 'Rettifica autorizzata' }
+
+    await fetchAccountingModuleRecords('sessione', 'Cespiti_Ammortamenti', 'entity-sheet')
+    await saveAccountingModuleRecord('sessione', 'Cespiti_Ammortamenti', record, 'entity-sheet')
+    await deleteAccountingModuleRecord('sessione', 'Cespiti_Ammortamenti', record.id, 'entity-sheet')
+    await fetchAccountingLockConfig('sessione', 'entity-sheet')
+    await saveAccountingLockConfig('sessione', config, 'entity-sheet')
+    await fetchAccountingClosureRecords('sessione', 'entity-sheet')
+    await saveAccountingClosureRecord('sessione', closure, 'entity-sheet')
+    await fetchAccountingAuditLog('sessione', 'entity-sheet')
+    await fetchAllExpenses('sessione', 'entity-sheet')
+    await saveTransaction('sessione', transaction, 'business', 'entity-sheet', unlock)
+    await registerDocumentPayment(
+      'sessione',
+      'invoice',
+      issuedInvoice.id,
+      { data: '2026-11-20', importo: 5, conto: 'Banca c/c', linkedTransactionId: record.id },
+      'entity-sheet',
+      unlock,
+    )
+
+    const payloads = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)
+    expect(payloads.map((payload) => payload.action)).toEqual([
+      'getAccountingModuleRecords',
+      'saveAccountingModuleRecord',
+      'deleteAccountingModuleRecord',
+      'getAccountingLockConfig',
+      'saveAccountingLockConfig',
+      'getAccountingClosureRecords',
+      'saveAccountingClosureRecord',
+      'getAccountingAuditLog',
+      'getExpenses',
+      'appendTransaction',
+      'registerDocumentPayment',
+    ])
+    expect(payloads[0]).toMatchObject({ module: 'Cespiti_Ammortamenti', spreadsheetId: 'entity-sheet' })
+    expect(payloads[1]).toMatchObject({ record, spreadsheetId: 'entity-sheet' })
+    expect(payloads[4]).toMatchObject({ config, spreadsheetId: 'entity-sheet' })
+    expect(payloads[6]).toMatchObject({ record: closure, spreadsheetId: 'entity-sheet' })
+    expect(payloads[8]).toMatchObject({ anno: 'all', spreadsheetId: 'entity-sheet' })
+    expect(payloads[9]).toMatchObject({ administrativeUnlock: unlock })
+    expect(payloads[10]).toMatchObject({ administrativeUnlock: unlock })
+  })
+
+  it('espone gli endpoint di ricorrenza e il recupero fatture completo per il CRM', async () => {
+    const rule: RecurringInvoiceRule = {
+      id: '00000000-0000-4000-8000-000000000007',
+      clientId: String(customer.id),
+      cliente: customer,
+      frequency: 'monthly',
+      issueDay: 15,
+      startDate: '2026-11-01',
+      status: 'active',
+      linee: [{
+        id: 'recurring-line',
+        descrizione: 'Assistenza',
+        quantita: 1,
+        prezzoUnitario: 100,
+        revenueAccount: 'Ricavi',
+        atecoCode: '62.01.00',
+        vatRate: 22,
+      }],
+      regimeFiscale: 'RF01',
+      conti: invoice.conti,
+      generationMode: 'draft',
+    }
+    const runResult = { createdDrafts: [], issuedInvoices: [], errors: [] }
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as { action?: string; rule?: unknown }
+      const data = payload.action === 'saveRecurringInvoiceRule'
+        ? payload.rule
+        : payload.action === 'deleteRecurringInvoiceRule'
+          ? { deleted: true, id: rule.id }
+          : payload.action === 'runRecurringInvoices'
+            ? runResult
+            : payload.action === 'deleteRecurringInvoiceDraft'
+              ? { deleted: true, id: invoice.id, skippedPeriod: '2026-11' }
+              : payload.action === 'confirmRecurringInvoiceDraft'
+                ? issuedInvoice
+                : []
+      return new Response(JSON.stringify({ status: 200, data }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await fetchAllInvoices('sessione', 'entity-sheet')
+    await fetchRecurringInvoiceRules('sessione', 'entity-sheet')
+    await saveRecurringInvoiceRule('sessione', rule, 'entity-sheet')
+    await deleteRecurringInvoiceRule('sessione', rule.id, 'entity-sheet')
+    await fetchDueRecurringInvoices('sessione', '2026-11-30', 'entity-sheet')
+    await runRecurringInvoices('sessione', '2026-11-30', 'entity-sheet')
+    await fetchRecurringInvoiceDrafts('sessione', 'entity-sheet')
+    await deleteRecurringInvoiceDraft('sessione', invoice.id, 'entity-sheet')
+    await confirmRecurringInvoiceDraft('sessione', invoice.id, 'entity-sheet')
+
+    const payloads = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)
+    expect(payloads.map((payload) => payload.action)).toEqual([
+      'getInvoices',
+      'getRecurringInvoiceRules',
+      'saveRecurringInvoiceRule',
+      'deleteRecurringInvoiceRule',
+      'getDueRecurringInvoices',
+      'runRecurringInvoices',
+      'getRecurringInvoiceDrafts',
+      'deleteRecurringInvoiceDraft',
+      'confirmRecurringInvoiceDraft',
+    ])
+    expect(payloads[0]).toMatchObject({ anno: 'all', spreadsheetId: 'entity-sheet' })
+    expect(payloads[2]).toMatchObject({ rule, spreadsheetId: 'entity-sheet' })
+    expect(payloads[5]).toMatchObject({ asOfDate: '2026-11-30', confirmAutoIssue: false })
+    expect(runResult).toEqual({ createdDrafts: [], issuedInvoices: [], errors: [] })
+  })
+
   it('invia ogni operazione come JSON text/plain direttamente a GAS', async () => {
     const spreadsheetId = 'entity-spreadsheet-123'
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
@@ -231,6 +355,39 @@ describe('client API GAS', () => {
     expect(payloads[17]).toMatchObject({ token: 'sessione', invoice, spreadsheetId })
     expect(payloads[18]).toMatchObject({ token: 'sessione' })
     expect(payloads[19]).toMatchObject({ action: 'getChartOfAccounts', token: 'sessione', spreadsheetId })
+  })
+
+  it('richiede una pagina di documenti archiviati con filtri e paginazione al servizio GAS', async () => {
+    const exportPage = {
+      documents: [{ invoice: issuedInvoice, pdf: null, xml: null, missing: ['pdf', 'xml'], errors: [] }],
+      payments: [],
+      transactions: [transaction],
+      summary: { invoiceCount: 1, issuedAmount: 12.2, taxableAmount: 10, collectedAmount: 0, outstandingAmount: 12.2 },
+      pagination: { offset: 10, limit: 10, totalDocuments: 11, nextOffset: null },
+      missingInvoiceIds: [],
+    }
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ status: 200, data: exportPage }),
+      { headers: { 'Content-Type': 'application/json' } },
+    ))
+    vi.stubGlobal('fetch', fetchMock)
+    const options = {
+      dataDa: '2026-01-01',
+      dataA: '2026-03-31',
+      offset: 10,
+      limit: 10,
+      includePdf: true,
+      includeXml: true,
+      entity: 'business' as const,
+    }
+
+    await expect(fetchInvoiceExportPage('sessione', options, 'entity-sheet')).resolves.toEqual(exportPage)
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+      action: 'exportInvoiceDocuments',
+      token: 'sessione',
+      options,
+      spreadsheetId: 'entity-sheet',
+    })
   })
 
   it('propaga gli errori applicativi restituiti da GAS', async () => {

@@ -1,11 +1,13 @@
 import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import type { InvoiceCustomer, InvoiceDraft, InvoiceLine } from '../../../domain/invoicing'
 import { calculateInvoiceTotals } from '../../../domain/invoicing'
+import { applyClientPricingToLine } from '../../../domain/clientBilling'
 import type { ChartOfAccount } from '../../../api/ledgerApi'
 import type { CompanyProfile } from '../../../stores/profileStore'
 
 const inputClass = 'min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
 const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
+const numberIt = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 function createId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -55,9 +57,34 @@ export function InvoiceForm({
   }
 
   function updateLine(id: string, key: keyof Omit<InvoiceLine, 'id'>, value: string) {
+    if (key === 'prezzoUnitario') {
+      const price = Number(value)
+      const selectedCustomer = customers.find((customer) => customer.id === draft.cliente.id)
+      setDraft((current) => ({
+        ...current,
+        linee: current.linee.map((line) => line.id === id
+          ? applyManualBasePrice(line, price, selectedCustomer)
+          : line),
+      }))
+      return
+    }
     const updatedValue = ['descrizione', 'revenueAccount', 'costAccount', 'atecoCode'].includes(key)
       ? value || undefined
       : Number(value)
+    if (key === 'serviceId') {
+      const selectedCustomer = customers.find((customer) => customer.id === draft.cliente.id)
+      setDraft((current) => ({
+        ...current,
+        linee: current.linee.map((line) => {
+          if (line.id !== id) return line
+          const nextLine = { ...line, serviceId: value || undefined }
+          return selectedCustomer && !reverseCharge && current.documentType !== 'TD04'
+            ? applyCustomerPricing(nextLine, selectedCustomer, line.scontoPercentuale !== 0 && line.scontoUnitario !== 0)
+            : nextLine
+        }),
+      }))
+      return
+    }
     setDraft((current) => ({
       ...current,
       linee: current.linee.map((line) => line.id === id
@@ -68,8 +95,88 @@ export function InvoiceForm({
 
   function selectCustomer(id: string) {
     const selected = customers.find((customer) => customer.id === id)
-    if (selected) setDraft((current) => ({ ...current, cliente: { ...selected } }))
+    if (selected) setDraft((current) => ({
+      ...current,
+      cliente: { ...selected },
+      linee: reverseCharge || current.documentType === 'TD04'
+        ? current.linee
+        : current.linee.map((line) => applyCustomerPricing(line, selected)),
+    }))
     else setDraft((current) => ({ ...current, cliente: { ...current.cliente, id: undefined } }))
+  }
+
+  function applyCustomerPricing(line: InvoiceLine, customer: InvoiceCustomer, applyDiscount = true) {
+    const basePrice = line.prezzoBaseUnitario ?? line.prezzoUnitario
+    const rate = customer.serviceRates?.find((item) => item.serviceId === line.serviceId)
+    return applyClientPricingToLine(line, customer, {
+      serviceId: line.serviceId || '',
+      billingUnit: rate?.unitPrice === undefined && rate?.hourlyRate !== undefined ? 'hour' : 'unit',
+      manualPrice: basePrice,
+      discount: applyDiscount ? undefined : null,
+    })
+  }
+
+  function applyManualBasePrice(line: InvoiceLine, basePrice: number, customer?: InvoiceCustomer) {
+    if (!customer) {
+      return {
+        ...line,
+        prezzoUnitario: basePrice,
+        prezzoBaseUnitario: basePrice,
+        scontoPercentuale: undefined,
+        scontoUnitario: undefined,
+        originePrezzo: 'manuale' as const,
+      }
+    }
+    const discountSuppressed = line.scontoPercentuale === 0 || line.scontoUnitario === 0
+    const priced = applyClientPricingToLine(line, customer, {
+      serviceId: '',
+      manualPrice: basePrice,
+      discount: discountSuppressed ? null : undefined,
+    })
+    return { ...priced, serviceId: line.serviceId, originePrezzo: 'manuale' as const }
+  }
+
+  function setLineDiscountEnabled(id: string, enabled: boolean) {
+    const customer = customers.find((item) => item.id === draft.cliente.id)
+    if (!customer?.defaultDiscount) return
+    setDraft((current) => ({
+      ...current,
+      linee: current.linee.map((line) => {
+        if (line.id !== id) return line
+        if (enabled) {
+          if (line.originePrezzo === 'manuale') {
+            const priced = applyClientPricingToLine(line, customer, {
+              serviceId: '',
+              manualPrice: line.prezzoBaseUnitario ?? line.prezzoUnitario,
+              discount: customer.defaultDiscount,
+            })
+            return { ...priced, serviceId: line.serviceId }
+          }
+          return applyCustomerPricing(line, customer)
+        }
+        const basePrice = line.prezzoBaseUnitario ?? line.prezzoUnitario
+        return {
+          ...line,
+          prezzoUnitario: basePrice,
+          prezzoBaseUnitario: basePrice,
+          scontoPercentuale: customer.defaultDiscount?.type === 'percent' ? 0 : undefined,
+          scontoUnitario: customer.defaultDiscount?.type === 'fixed' ? 0 : undefined,
+        }
+      }),
+    }))
+  }
+
+  function hasClientDiscount(line: InvoiceLine, customer?: InvoiceCustomer) {
+    if (!customer?.defaultDiscount) return false
+    return customer.defaultDiscount.type === 'percent'
+      ? Boolean(line.scontoPercentuale && line.scontoPercentuale > 0)
+      : Boolean(line.scontoUnitario && line.scontoUnitario > 0)
+  }
+
+  function formatLineDiscount(line: InvoiceLine) {
+    if (line.scontoPercentuale) return `Sconto ${numberIt.format(line.scontoPercentuale)}%`
+    if (line.scontoUnitario) return `Sconto ${numberIt.format(line.scontoUnitario)} €/unità`
+    return 'Nessuno sconto'
   }
 
   const revenueAccounts = accounts.filter((account) => account.tipo.toLowerCase() === 'ricavo')
@@ -155,16 +262,46 @@ export function InvoiceForm({
         <section className="overflow-hidden border border-stone-200 bg-white">
           <div className="border-b border-stone-200 px-5 py-4"><h2 className="font-semibold text-stone-950">Prestazioni</h2></div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-sm">
-              <thead className="bg-slate-100 text-xs uppercase text-stone-500"><tr><th className="px-3 py-3">Descrizione</th><th className="w-20 px-3 py-3 text-right">Q.tà</th><th className="w-28 px-3 py-3 text-right">Prezzo</th><th className="w-24 px-3 py-3 text-right">IVA %</th><th className="w-24 px-3 py-3 text-right">Importo</th><th className="min-w-52 px-3 py-3">{reverseCharge ? 'Conto di costo' : 'Conto ricavo / ATECO'}</th><th className="w-10"><span className="sr-only">Azioni</span></th></tr></thead>
+            <table className="w-full min-w-[1080px] text-left text-sm">
+              <thead className="bg-slate-100 text-xs uppercase text-stone-500"><tr><th className="px-3 py-3">Descrizione</th><th className="min-w-40 px-3 py-3">Servizio / listino</th><th className="w-20 px-3 py-3 text-right">Q.tà</th><th className="w-32 px-3 py-3 text-right">Prezzo base</th><th className="w-24 px-3 py-3 text-right">IVA %</th><th className="w-28 px-3 py-3 text-right">Importo</th><th className="min-w-52 px-3 py-3">{reverseCharge ? 'Conto di costo' : 'Conto ricavo / ATECO'}</th><th className="w-10"><span className="sr-only">Azioni</span></th></tr></thead>
               <tbody className="divide-y divide-stone-100">
                 {draft.linee.map((line) => (
                   <tr key={line.id}>
                     <td className="p-2"><input className={inputClass} aria-label="Descrizione prestazione" value={line.descrizione} maxLength={200} onChange={(event) => updateLine(line.id, 'descrizione', event.target.value)} required /></td>
+                    <td className="space-y-1 p-2">
+                      <select className={inputClass} aria-label="Servizio del listino cliente" value={line.serviceId || ''} onChange={(event) => updateLine(line.id, 'serviceId', event.target.value)}>
+                        <option value="">Prezzo manuale</option>
+                        {customers.find((customer) => customer.id === draft.cliente.id)?.serviceRates?.map((rate) => (
+                          <option key={rate.serviceId} value={rate.serviceId}>{rate.serviceId}</option>
+                        ))}
+                        {line.serviceId && !customers.find((customer) => customer.id === draft.cliente.id)?.serviceRates?.some((rate) => rate.serviceId === line.serviceId)
+                          && <option value={line.serviceId}>{line.serviceId}</option>}
+                      </select>
+                      {draft.cliente.id && !reverseCharge && draft.documentType !== 'TD04' && (
+                        <button className="text-xs font-medium text-emerald-900 underline" type="button" onClick={() => {
+                          const customer = customers.find((item) => item.id === draft.cliente.id)
+                          if (customer) setDraft((current) => ({
+                            ...current,
+                            linee: current.linee.map((item) => item.id === line.id ? applyCustomerPricing(item, customer) : item),
+                          }))
+                        }}>Applica listino/sconto</button>
+                      )}
+                    </td>
                     <td className="p-2"><input className={`${inputClass} text-right tabular-nums`} aria-label="Quantità" type="number" min="0.01" step="0.01" value={line.quantita} onChange={(event) => updateLine(line.id, 'quantita', event.target.value)} required /></td>
-                    <td className="p-2"><input className={`${inputClass} text-right tabular-nums`} aria-label="Prezzo unitario" type="number" min="0" step="0.01" value={line.prezzoUnitario} onChange={(event) => updateLine(line.id, 'prezzoUnitario', event.target.value)} required /></td>
+                    <td className="p-2">
+                      <input className={`${inputClass} text-right tabular-nums`} aria-label="Prezzo base unitario, modificabile manualmente" type="number" min="0" step="0.01" value={line.prezzoBaseUnitario ?? line.prezzoUnitario} onChange={(event) => updateLine(line.id, 'prezzoUnitario', event.target.value)} required />
+                      {line.prezzoBaseUnitario !== undefined && line.originePrezzo !== 'manuale'
+                        ? <span className="mt-1 block text-right text-[11px] leading-4 text-stone-500">{line.originePrezzo === 'tariffa_cliente' ? 'Tariffa cliente' : 'Prezzo manuale'} · netto {numberIt.format(line.prezzoUnitario)}</span>
+                        : <span className="mt-1 block text-right text-[11px] leading-4 text-stone-500">Override manuale · netto {numberIt.format(line.prezzoUnitario)}</span>}
+                      {draft.cliente.id && !reverseCharge && draft.documentType !== 'TD04' && customers.find((customer) => customer.id === draft.cliente.id)?.defaultDiscount && (
+                        <label className="mt-1 flex items-center justify-end gap-1 text-[11px] text-stone-600">
+                          <input type="checkbox" checked={hasClientDiscount(line, customers.find((customer) => customer.id === draft.cliente.id))} onChange={(event) => setLineDiscountEnabled(line.id, event.target.checked)} />
+                          {formatLineDiscount(line)}
+                        </label>
+                      )}
+                    </td>
                     <td className="p-2"><input className={`${inputClass} text-right tabular-nums`} aria-label="Aliquota IVA" type="number" min="0" max="100" step="0.1" value={draft.regimeFiscale === 'RF19' && !reverseCharge ? 0 : line.aliquotaIva ?? draft.aliquotaIva} disabled={draft.regimeFiscale === 'RF19' && !reverseCharge} onChange={(event) => updateLine(line.id, 'aliquotaIva', event.target.value)} required /></td>
-                    <td className="px-2 text-right tabular-nums">{euro.format(line.quantita * line.prezzoUnitario)}</td>
+                    <td className="px-2 text-right tabular-nums">{numberIt.format(line.quantita * line.prezzoUnitario)}</td>
                     <td className="space-y-1 p-2">
                       <select className={inputClass} aria-label={reverseCharge ? 'Conto di costo specifico della riga' : 'Conto di ricavo specifico della riga'} value={reverseCharge ? line.costAccount || '' : line.revenueAccount || ''} onChange={(event) => updateLine(line.id, reverseCharge ? 'costAccount' : 'revenueAccount', event.target.value)}>
                         <option value="">Usa conto predefinito</option>

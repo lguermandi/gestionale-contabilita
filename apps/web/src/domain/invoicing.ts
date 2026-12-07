@@ -5,12 +5,27 @@ export interface InvoiceLine {
   descrizione: string
   quantita: number
   prezzoUnitario: number
+  serviceId?: string
+  prezzoBaseUnitario?: number
+  scontoPercentuale?: number
+  scontoUnitario?: number
+  originePrezzo?: 'tariffa_cliente' | 'catalogo' | 'manuale'
   aliquotaIva?: number
   naturaIva?: string
   riferimentoAmministrazione?: string
   revenueAccount?: string
   costAccount?: string
   atecoCode?: string
+}
+
+export type ClientDiscountRule =
+  | { type: 'percent'; value: number }
+  | { type: 'fixed'; amountPerUnit: number }
+
+export interface ClientServiceRate {
+  serviceId: string
+  unitPrice?: number
+  hourlyRate?: number
 }
 
 export type InvoiceDocumentType =
@@ -35,7 +50,7 @@ export interface InvoiceAccounts {
   ivaAutofatture?: string
 }
 
-export interface InvoiceCustomer {
+export interface Client {
   id?: string
   ragioneSociale: string
   indirizzo: string
@@ -50,7 +65,12 @@ export interface InvoiceCustomer {
   cap?: string
   comune?: string
   telefono?: string
+  defaultDiscount?: ClientDiscountRule
+  serviceRates?: ClientServiceRate[]
+  crmNotes?: string
 }
+
+export type InvoiceCustomer = Client
 
 export interface InvoicePayment {
   data: string
@@ -107,6 +127,8 @@ export interface InvoiceDraft {
   linkedIssueTransactionId?: string
   linkedInvoiceNumber?: string
   linkedInvoiceDate?: string
+  recurringRuleId?: string
+  recurringPeriod?: string
   divisa?: string
   cliente: InvoiceCustomer
   linee: InvoiceLine[]

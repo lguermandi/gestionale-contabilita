@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { archiveInvoice, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, fetchInvoices, issueCreditNote, issueInvoice, saveCompanyProfile, saveCustomer, type ChartOfAccount } from '../../api/ledgerApi'
+import { archiveInvoice, fetchAllInvoices, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, issueCreditNote, issueInvoice, saveCompanyProfile, saveCustomer, type ChartOfAccount } from '../../api/ledgerApi'
 import {
   calculateInvoiceTotals,
   getInvoicePaidAmount,
@@ -25,6 +25,9 @@ import { buildFatturaPaXml, validateFatturaPaXml } from './fatturaPaXml'
 import { InvoiceForm } from './components/InvoiceForm'
 import { InvoiceList } from './components/InvoiceList'
 import { InvoicePaymentsModal, type DocumentPaymentInput } from './components/InvoicePaymentsModal'
+import { ClientCrmPanel } from './components/ClientCrmPanel'
+import { RecurringInvoicesPanel } from './components/RecurringInvoicesPanel'
+import { InvoiceExportModal } from './components/InvoiceExportModal'
 
 const inputClass = 'min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
 const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
@@ -124,8 +127,12 @@ export function InvoicesPage({ year }: { year: number }) {
   const [customers, setCustomers] = useState<InvoiceCustomer[]>([])
   const [customerScope, setCustomerScope] = useState('')
   const [customerQuery, setCustomerQuery] = useState('')
-  const [page, setPage] = useState<'invoice' | 'archive' | 'customers' | 'credit-note'>('archive')
+  const [page, setPage] = useState<'invoice' | 'archive' | 'customers' | 'credit-note' | 'recurring'>('archive')
   const [customerDraft, setCustomerDraft] = useState<InvoiceCustomer | null>(null)
+  const [selectedCustomerId, setSelectedCustomerId] = useState('')
+  const [crmNoteDraft, setCrmNoteDraft] = useState('')
+  const [crmNoteError, setCrmNoteError] = useState('')
+  const [savingCrmNotes, setSavingCrmNotes] = useState(false)
   const [customerError, setCustomerError] = useState('')
   const [customerLoadError, setCustomerLoadError] = useState('')
   const [savingCustomer, setSavingCustomer] = useState(false)
@@ -146,6 +153,7 @@ export function InvoicesPage({ year }: { year: number }) {
   const [paymentInvoiceId, setPaymentInvoiceId] = useState('')
   const [paymentSaving, setPaymentSaving] = useState(false)
   const [paymentError, setPaymentError] = useState('')
+  const [invoiceExportOpen, setInvoiceExportOpen] = useState(false)
   const effectiveDraft = useMemo(() => {
     const regimeFiscale = company.regimeFiscale || draft.regimeFiscale
     return {
@@ -191,6 +199,7 @@ export function InvoicesPage({ year }: { year: number }) {
       customer.email, customer.tipologia, customer.telefono,
     ].some((value) => value?.toLocaleLowerCase('it').includes(query)))
   }, [customerQuery, scopedCustomers])
+  const selectedCustomer = scopedCustomers.find((customer) => customer.id === selectedCustomerId)
   const cashAccounts = useMemo(() => {
     const accounts = accountOptions
       .filter((account) => /banca|cassa|conto corrente|liquidit|postepay|paypal/i.test(account.descrizione))
@@ -232,7 +241,7 @@ export function InvoicesPage({ year }: { year: number }) {
   useEffect(() => {
     if (!token || !spreadsheetId) return
     let cancelled = false
-    fetchInvoices(year, token, spreadsheetId).then((result) => {
+    fetchAllInvoices(token, spreadsheetId).then((result) => {
       if (!cancelled) {
         setInvoices(result)
         setInvoiceScope(`${year}:${token}:${spreadsheetId}`)
@@ -298,6 +307,24 @@ export function InvoicesPage({ year }: { year: number }) {
       setCustomerError(text)
     } finally {
       setSavingCustomer(false)
+    }
+  }
+
+  async function handleSaveCrmNotes() {
+    if (!token || !spreadsheetId || !selectedCustomer) return
+    setSavingCrmNotes(true)
+    setCrmNoteError('')
+    try {
+      const saved = await saveCustomer(token, { ...selectedCustomer, crmNotes: crmNoteDraft }, spreadsheetId)
+      setCustomers((current) => current.map((customer) => customer.id === saved.id ? saved : customer))
+      setCustomerScope(`${token}:${spreadsheetId}`)
+      setMessage('Note operative del cliente salvate.')
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Salvataggio delle note operative non riuscito.'
+      if (text.includes('SESSION_EXPIRED')) clearToken()
+      setCrmNoteError(text)
+    } finally {
+      setSavingCrmNotes(false)
     }
   }
 
@@ -537,7 +564,7 @@ export function InvoicesPage({ year }: { year: number }) {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
         <div>
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Profilo Azienda / Partita IVA</p>
-          <h1 className="text-3xl font-semibold tracking-tight text-stone-950">{page === 'invoice' ? 'Nuova fattura' : page === 'customers' ? 'Lista clienti' : page === 'credit-note' ? 'Nuova nota di credito' : 'Fatture emesse'}</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-stone-950">{page === 'invoice' ? 'Nuova fattura' : page === 'customers' ? 'Lista clienti' : page === 'credit-note' ? 'Nuova nota di credito' : page === 'recurring' ? 'Fatturazione ricorrente' : 'Fatture emesse'}</h1>
           <p className="mt-2 text-sm text-stone-600">Fatture numerate, anagrafica clienti e registrazione contabile per {year}.</p>
         </div>
         <div className="flex gap-2">
@@ -545,6 +572,7 @@ export function InvoicesPage({ year }: { year: number }) {
           <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'invoice' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('invoice')}>Nuova fattura</button>
           <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'credit-note' ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('credit-note')}>Note di credito</button>
           <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'customers' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('customers')}>Clienti ({scopedCustomers.length})</button>
+          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'recurring' ? 'bg-emerald-900 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('recurring')}>Ricorrenze</button>
         </div>
       </div>
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Accedi a GAS dalla barra superiore per leggere ed emettere fatture e salvare i clienti.</p>}
@@ -586,13 +614,33 @@ export function InvoicesPage({ year }: { year: number }) {
                     <td className="px-5 py-4">{customer.tipologia || '—'}</td>
                     <td className="px-5 py-4">{customer.telefono || '—'}</td>
                     <td className="px-5 py-4">{customer.partitaIva || customer.codiceFiscale || '—'}</td>
-                    <td className="px-5 py-4 text-right"><button type="button" className="font-medium text-emerald-900 underline" onClick={() => { setCustomerDraft({ ...emptyCustomer(), ...customer }); setCustomerError('') }}>Modifica</button></td>
+                    <td className="px-5 py-4 text-right">
+                      <div className="flex justify-end gap-3">
+                        <button type="button" className="font-medium text-indigo-800 underline" onClick={() => { setSelectedCustomerId(customer.id || ''); setCrmNoteDraft(customer.crmNotes || ''); setCrmNoteError(''); setMessage('') }}>Scheda CRM</button>
+                        <button type="button" className="font-medium text-emerald-900 underline" onClick={() => { setCustomerDraft({ ...emptyCustomer(), ...customer }); setCustomerError('') }}>Modifica</button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
                 {!visibleCustomers.length && <tr><td className="px-5 py-8 text-center text-stone-500" colSpan={6}>{scopedCustomers.length ? 'Nessun cliente corrisponde alla ricerca.' : 'Nessun cliente salvato. Aggiungi il primo cliente.'}</td></tr>}
               </tbody>
             </table>
           </div>
+          {selectedCustomer && (
+            <ClientCrmPanel
+              customer={selectedCustomer}
+              invoices={invoices}
+              fiscalYear={year}
+              noteDraft={crmNoteDraft}
+              savingNotes={savingCrmNotes}
+              noteError={crmNoteError}
+              onNoteChange={setCrmNoteDraft}
+              onSaveNotes={() => { void handleSaveCrmNotes() }}
+              onEdit={() => { setCustomerDraft({ ...emptyCustomer(), ...selectedCustomer }); setCustomerError('') }}
+              onInvoicePdf={handlePdf}
+              onInvoicePayments={(invoice) => { setPaymentError(''); setPaymentInvoiceId(invoice.id) }}
+            />
+          )}
         </section>
       ) : page === 'credit-note' ? (
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(350px,0.9fr)_minmax(0,1.1fr)]">
@@ -652,6 +700,10 @@ export function InvoicesPage({ year }: { year: number }) {
             </section>
           </section>
         </div>
+      ) : page === 'recurring' ? (
+        token && spreadsheetId
+          ? <RecurringInvoicesPanel token={token} spreadsheetId={spreadsheetId} customers={scopedCustomers} company={company} accounts={accountOptions} onSessionExpired={clearToken} />
+          : <p className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Accedi a GAS e seleziona un’entità aziendale per gestire le ricorrenze.</p>
       ) : page === 'invoice' ? (
         <InvoiceForm
           draft={effectiveDraft}
@@ -675,13 +727,26 @@ export function InvoicesPage({ year }: { year: number }) {
           invoices={visibleInvoices}
           year={year}
           archivingInvoiceId={archivingInvoiceId}
+          canExport={Boolean(token && spreadsheetId)}
           onNewInvoice={() => setPage('invoice')}
+          onExport={() => setInvoiceExportOpen(true)}
           onPdf={handlePdf}
           onXml={handleXml}
           onArchive={(invoice) => void handleArchive(invoice)}
           onPayments={(invoice) => { setPaymentError(''); setPaymentInvoiceId(invoice.id) }}
         />
       </div>
+
+      {invoiceExportOpen && token && spreadsheetId && (
+        <InvoiceExportModal
+          token={token}
+          spreadsheetId={spreadsheetId}
+          year={year}
+          company={company}
+          onClose={() => setInvoiceExportOpen(false)}
+          onSessionExpired={clearToken}
+        />
+      )}
 
       {paymentInvoice && <InvoicePaymentsModal
         key={`${paymentInvoice.id}:${getInvoiceRemainingAmount(paymentInvoice)}`}
@@ -717,7 +782,7 @@ export function InvoicesPage({ year }: { year: number }) {
 
       {customerDraft && (
         <div className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerDraft(null) }}>
-          <form onSubmit={(event) => void handleSaveCustomer(event)} className="my-auto max-h-[90vh] w-full max-w-xl overflow-y-auto bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title">
+          <form onSubmit={(event) => void handleSaveCustomer(event)} className="my-auto max-h-[90vh] w-full max-w-3xl overflow-y-auto bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title">
             <div className="mb-5 flex items-center justify-between">
               <h2 id="customer-dialog-title" className="text-xl font-semibold text-stone-950">{customers.some((customer) => customer.id === customerDraft.id) ? 'Modifica cliente' : 'Nuovo cliente'}</h2>
               <button type="button" className="size-9 text-xl text-stone-500 hover:bg-stone-100" aria-label="Chiudi" onClick={() => setCustomerDraft(null)}>×</button>
@@ -741,6 +806,75 @@ export function InvoicesPage({ year }: { year: number }) {
               <CustomerInput label="Email" field="email" value={customerDraft} onChange={setCustomerDraft} type="email" />
               <CustomerInput label="Telefono" field="telefono" value={customerDraft} onChange={setCustomerDraft} type="tel" />
             </div>
+            <section className="mt-6 border-t border-stone-200 pt-5">
+              <h3 className="mb-3 text-sm font-semibold text-stone-800">Listino e sconto predefinito</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm text-stone-600">Sconto automatico
+                  <select className={`${inputClass} mt-1`} value={customerDraft.defaultDiscount?.type || 'none'} onChange={(event) => setCustomerDraft((current) => {
+                    if (!current) return current
+                    if (event.target.value === 'none') return { ...current, defaultDiscount: undefined }
+                    return {
+                      ...current,
+                      defaultDiscount: event.target.value === 'percent'
+                        ? { type: 'percent', value: current.defaultDiscount?.type === 'percent' ? current.defaultDiscount.value : 0 }
+                        : { type: 'fixed', amountPerUnit: current.defaultDiscount?.type === 'fixed' ? current.defaultDiscount.amountPerUnit : 0 },
+                    }
+                  })}>
+                    <option value="none">Nessuno</option><option value="percent">Percentuale</option><option value="fixed">Importo per unità</option>
+                  </select>
+                </label>
+                {customerDraft.defaultDiscount && (
+                  <label className="text-sm text-stone-600">{customerDraft.defaultDiscount.type === 'percent' ? 'Sconto (%)' : 'Sconto per unità (EUR)'}
+                    <input className={`${inputClass} mt-1 text-right tabular-nums`} type="number" min="0" max={customerDraft.defaultDiscount.type === 'percent' ? 100 : undefined} step="0.01" value={customerDraft.defaultDiscount.type === 'percent' ? customerDraft.defaultDiscount.value : customerDraft.defaultDiscount.amountPerUnit} onChange={(event) => setCustomerDraft((current) => current && current.defaultDiscount
+                      ? { ...current, defaultDiscount: current.defaultDiscount.type === 'percent'
+                        ? { type: 'percent', value: Number(event.target.value) }
+                        : { type: 'fixed', amountPerUnit: Number(event.target.value) } }
+                      : current)} />
+                  </label>
+                )}
+              </div>
+              <div className="mt-4 border border-stone-200">
+                <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-3 py-2">
+                  <h4 className="text-sm font-medium text-stone-800">Tariffe dedicate per servizio</h4>
+                  <button type="button" className="text-sm font-medium text-emerald-900 underline" disabled={(customerDraft.serviceRates?.length || 0) >= 100} onClick={() => setCustomerDraft((current) => current && ({
+                    ...current,
+                    serviceRates: [...(current.serviceRates || []), { serviceId: '' }],
+                  }))}>Aggiungi tariffa</button>
+                </div>
+                <div className="space-y-2 p-3">
+                  {(customerDraft.serviceRates || []).map((rate, index) => (
+                    <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr_auto]" key={`${rate.serviceId || 'new'}-${index}`}>
+                      <label className="text-xs text-stone-600">Codice servizio
+                        <input className={`${inputClass} mt-1`} value={rate.serviceId} required maxLength={100} onChange={(event) => setCustomerDraft((current) => current && ({
+                          ...current,
+                          serviceRates: (current.serviceRates || []).map((item, itemIndex) => itemIndex === index ? { ...item, serviceId: event.target.value } : item),
+                        }))} />
+                      </label>
+                      <label className="text-xs text-stone-600">Prezzo unitario (EUR)
+                        <input className={`${inputClass} mt-1 text-right tabular-nums`} type="number" min="0" step="0.01" value={rate.unitPrice ?? ''} onChange={(event) => setCustomerDraft((current) => current && ({
+                          ...current,
+                          serviceRates: (current.serviceRates || []).map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice: event.target.value === '' ? undefined : Number(event.target.value) } : item),
+                        }))} />
+                      </label>
+                      <label className="text-xs text-stone-600">Tariffa oraria (EUR)
+                        <input className={`${inputClass} mt-1 text-right tabular-nums`} type="number" min="0" step="0.01" value={rate.hourlyRate ?? ''} onChange={(event) => setCustomerDraft((current) => current && ({
+                          ...current,
+                          serviceRates: (current.serviceRates || []).map((item, itemIndex) => itemIndex === index ? { ...item, hourlyRate: event.target.value === '' ? undefined : Number(event.target.value) } : item),
+                        }))} />
+                      </label>
+                      <button type="button" className="min-h-10 px-2 text-lg text-rose-800" aria-label="Rimuovi tariffa" onClick={() => setCustomerDraft((current) => current && ({
+                        ...current,
+                        serviceRates: (current.serviceRates || []).filter((_, itemIndex) => itemIndex !== index),
+                      }))}>×</button>
+                    </div>
+                  ))}
+                  {!customerDraft.serviceRates?.length && <p className="text-xs text-stone-500">Nessuna tariffa dedicata; la fattura userà il prezzo della riga e lo sconto predefinito.</p>}
+                </div>
+              </div>
+            </section>
+            <label className="mt-5 block text-sm text-stone-600">Note operative CRM
+              <textarea className="mt-1 min-h-24 w-full border border-stone-300 bg-white p-3 text-sm focus:border-emerald-700 focus:outline-none" maxLength={2000} value={customerDraft.crmNotes || ''} onChange={(event) => setCustomerDraft((current) => current && ({ ...current, crmNotes: event.target.value }))} />
+            </label>
             {customerError && <p className="mt-4 border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">{customerError}</p>}
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="min-h-10 px-4 text-sm text-stone-700 hover:bg-stone-100" onClick={() => setCustomerDraft(null)}>Annulla</button>

@@ -1,4 +1,5 @@
 import type { LedgerTransaction } from '../domain/accounting'
+import type { AuditLogEntry, PeriodLockConfig } from '../domain/accountingControls'
 import {
   normalizeIssuedInvoice,
   type CreditNoteDraft,
@@ -9,6 +10,7 @@ import {
   type IssuedInvoice,
   type StoredIssuedInvoice,
 } from '../domain/invoicing'
+import type { DueRecurringInvoice, RecurringInvoiceRule } from '../domain/clientBilling'
 import type { ExpenseDraft, IssuedExpense } from '../domain/expenses'
 import type { CompanyProfile } from '../stores/profileStore'
 import type { AttendanceInput, PayslipResult, WorkerProfile } from '../domain/payroll'
@@ -63,6 +65,94 @@ export interface TaxNotificationDeadline {
   kind?: 'iva' | 'redditi' | 'declaration' | 'inps' | 'bollo' | 'personal'
   paid?: boolean
   f24: Array<{ section: 'Erario' | 'INPS'; code: string; year: number; amount: number }>
+}
+
+export interface RecurringInvoiceDraftRecord {
+  id: string
+  clientId: string
+  ruleId: string
+  period: string
+  status: 'bozza' | 'in_attesa_conferma' | 'in_emissione' | 'errore_emissione' | 'scartata'
+  generationMode: RecurringInvoiceRule['generationMode']
+  error: string
+  invoice: InvoiceDraft
+}
+
+export interface RecurringInvoiceRunResult {
+  createdDrafts: RecurringInvoiceDraftRecord[]
+  issuedInvoices: StoredIssuedInvoice[]
+  errors: Array<{ draftId?: string; ruleId?: string; period?: string; message: string }>
+}
+
+export interface InvoiceExportOptions {
+  dataDa: string
+  dataA: string
+  offset: number
+  limit: number
+  includePdf: boolean
+  includeXml: boolean
+  entity: 'business'
+}
+
+export interface ArchivedInvoiceFile {
+  id: string
+  name: string
+  mimeType: string
+  base64: string
+}
+
+export interface InvoiceExportDocument {
+  invoice: IssuedInvoice
+  pdf: ArchivedInvoiceFile | null
+  xml: ArchivedInvoiceFile | null
+  missing: string[]
+  errors: Array<{ format: string; message: string }>
+}
+
+export interface InvoiceExportPage {
+  documents: InvoiceExportDocument[]
+  payments: Array<{
+    invoiceId: string
+    invoiceNumber: string
+    clientName: string
+    date: string
+    amount: number
+    account: string
+    linkedTransactionId: string
+  }>
+  transactions: LedgerTransaction[]
+  summary: {
+    invoiceCount: number
+    issuedAmount: number
+    taxableAmount: number
+    collectedAmount: number
+    outstandingAmount: number
+  }
+  pagination: {
+    offset: number
+    limit: number
+    totalDocuments: number
+    nextOffset: number | null
+  }
+  missingInvoiceIds: string[]
+}
+
+export type AccountingModuleName =
+  | 'Cespiti_Ammortamenti'
+  | 'Ratei_Risconti'
+  | 'Riconciliazioni_Bancarie'
+
+export interface AccountingModuleRecord {
+  id: string
+  stato?: string
+  [key: string]: unknown
+}
+
+export interface AccountingClosureRecord {
+  id: string
+  esercizio: number
+  stato: 'bozza' | 'chiusa' | 'riaperta'
+  [key: string]: unknown
 }
 
 async function requestGas<T>(payload: Record<string, unknown>): Promise<T> {
@@ -231,13 +321,92 @@ export function logoutFromGas(token: string) {
   })
 }
 
-export function saveTransaction(token: string, transaction: LedgerTransaction, entity: 'private' | 'business', spreadsheetId?: string) {
+export function saveTransaction(
+  token: string,
+  transaction: LedgerTransaction,
+  entity: 'private' | 'business',
+  spreadsheetId?: string,
+  administrativeUnlock?: { motivazione: string },
+) {
   return requestGas<{ id: string; duplicate: boolean }>({
     action: 'appendTransaction',
     token,
     transaction,
     entity,
+    ...(administrativeUnlock ? { administrativeUnlock } : {}),
     ...(spreadsheetId ? { spreadsheetId } : {}),
+  })
+}
+
+export function fetchAccountingModuleRecords<T extends AccountingModuleRecord>(
+  token: string,
+  module: AccountingModuleName,
+  spreadsheetId: string,
+) {
+  return requestGas<T[]>({ action: 'getAccountingModuleRecords', token, module, spreadsheetId })
+}
+
+export function saveAccountingModuleRecord<T extends { id: string }>(
+  token: string,
+  module: AccountingModuleName,
+  record: T,
+  spreadsheetId: string,
+) {
+  return requestGas<T>({ action: 'saveAccountingModuleRecord', token, module, record, spreadsheetId })
+}
+
+export function deleteAccountingModuleRecord(
+  token: string,
+  module: AccountingModuleName,
+  recordId: string,
+  spreadsheetId: string,
+) {
+  return requestGas<{ deleted: boolean; id: string }>({
+    action: 'deleteAccountingModuleRecord',
+    token,
+    module,
+    recordId,
+    spreadsheetId,
+  })
+}
+
+export function fetchAccountingLockConfig(token: string, spreadsheetId: string) {
+  return requestGas<PeriodLockConfig>({ action: 'getAccountingLockConfig', token, spreadsheetId })
+}
+
+export function saveAccountingLockConfig(
+  token: string,
+  config: PeriodLockConfig,
+  spreadsheetId: string,
+) {
+  return requestGas<PeriodLockConfig>({ action: 'saveAccountingLockConfig', token, config, spreadsheetId })
+}
+
+export function fetchAccountingClosureRecords<T extends AccountingClosureRecord = AccountingClosureRecord>(
+  token: string,
+  spreadsheetId: string,
+) {
+  return requestGas<T[]>({ action: 'getAccountingClosureRecords', token, spreadsheetId })
+}
+
+export function saveAccountingClosureRecord<T extends AccountingClosureRecord>(
+  token: string,
+  record: T,
+  spreadsheetId: string,
+) {
+  return requestGas<T>({
+    action: 'saveAccountingClosureRecord',
+    token,
+    record,
+    spreadsheetId,
+  })
+}
+
+export function fetchAccountingAuditLog(token: string, spreadsheetId: string) {
+  return requestGas<Array<AuditLogEntry & { id: string }>>({
+    action: 'getAccountingAuditLog',
+    token,
+    spreadsheetId,
   })
 }
 
@@ -337,6 +506,15 @@ export function fetchInvoices(year: number, token: string, spreadsheetId?: strin
   }).then((invoices) => invoices.map(normalizeIssuedInvoice))
 }
 
+export function fetchAllInvoices(token: string, spreadsheetId: string) {
+  return requestGas<StoredIssuedInvoice[]>({
+    action: 'getInvoices',
+    token,
+    anno: 'all',
+    spreadsheetId,
+  }).then((invoices) => invoices.map(normalizeIssuedInvoice))
+}
+
 export function fetchCustomers(token: string, spreadsheetId?: string) {
   return requestGas<InvoiceCustomer[]>({
     action: 'getCustomers',
@@ -352,6 +530,82 @@ export function saveCustomer(token: string, customer: InvoiceCustomer, spreadshe
     customer,
     ...(spreadsheetId ? { spreadsheetId } : {}),
   })
+}
+
+export function fetchRecurringInvoiceRules(token: string, spreadsheetId: string) {
+  return requestGas<RecurringInvoiceRule[]>({
+    action: 'getRecurringInvoiceRules',
+    token,
+    spreadsheetId,
+  })
+}
+
+export function saveRecurringInvoiceRule(token: string, rule: RecurringInvoiceRule, spreadsheetId: string) {
+  return requestGas<RecurringInvoiceRule>({
+    action: 'saveRecurringInvoiceRule',
+    token,
+    rule,
+    spreadsheetId,
+  })
+}
+
+export function deleteRecurringInvoiceRule(token: string, ruleId: string, spreadsheetId: string) {
+  return requestGas<{ deleted: boolean; id: string }>({
+    action: 'deleteRecurringInvoiceRule',
+    token,
+    ruleId,
+    spreadsheetId,
+  })
+}
+
+export function fetchDueRecurringInvoices(token: string, asOfDate: string, spreadsheetId: string) {
+  return requestGas<DueRecurringInvoice[]>({
+    action: 'getDueRecurringInvoices',
+    token,
+    asOfDate,
+    spreadsheetId,
+  })
+}
+
+export function runRecurringInvoices(
+  token: string,
+  asOfDate: string,
+  spreadsheetId: string,
+  confirmAutoIssue = false,
+) {
+  return requestGas<RecurringInvoiceRunResult>({
+    action: 'runRecurringInvoices',
+    token,
+    asOfDate,
+    confirmAutoIssue,
+    spreadsheetId,
+  })
+}
+
+export function fetchRecurringInvoiceDrafts(token: string, spreadsheetId: string) {
+  return requestGas<RecurringInvoiceDraftRecord[]>({
+    action: 'getRecurringInvoiceDrafts',
+    token,
+    spreadsheetId,
+  })
+}
+
+export function deleteRecurringInvoiceDraft(token: string, draftId: string, spreadsheetId: string) {
+  return requestGas<{ deleted: boolean; id: string; skippedPeriod: string }>({
+    action: 'deleteRecurringInvoiceDraft',
+    token,
+    draftId,
+    spreadsheetId,
+  })
+}
+
+export function confirmRecurringInvoiceDraft(token: string, draftId: string, spreadsheetId: string) {
+  return requestGas<StoredIssuedInvoice>({
+    action: 'confirmRecurringInvoiceDraft',
+    token,
+    draftId,
+    spreadsheetId,
+  }).then(normalizeIssuedInvoice)
 }
 
 export function fetchCreditNotes(year: number, token: string, spreadsheetId?: string) {
@@ -389,13 +643,17 @@ export function saveSupplier(token: string, supplier: InvoiceCustomer, spreadshe
   })
 }
 
-export function fetchExpenses(year: number, token: string, spreadsheetId?: string) {
+export function fetchExpenses(year: number | 'all', token: string, spreadsheetId?: string) {
   return requestGas<IssuedExpense[]>({
     action: 'getExpenses',
     token,
     anno: year,
     ...(spreadsheetId ? { spreadsheetId } : {}),
   })
+}
+
+export function fetchAllExpenses(token: string, spreadsheetId: string) {
+  return fetchExpenses('all', token, spreadsheetId)
 }
 
 export function issueExpense(token: string, expense: ExpenseDraft, spreadsheetId?: string) {
@@ -413,6 +671,7 @@ export function registerDocumentPayment(
   documentId: string,
   payment: InvoicePayment,
   spreadsheetId: string,
+  administrativeUnlock?: { motivazione: string },
 ) {
   return requestGas<{ payment: InvoicePayment; duplicate: boolean; remaining: number }>({
     action: 'registerDocumentPayment',
@@ -421,6 +680,7 @@ export function registerDocumentPayment(
     documentId,
     payment,
     spreadsheetId,
+    ...(administrativeUnlock ? { administrativeUnlock } : {}),
   })
 }
 
@@ -448,4 +708,13 @@ export function archiveInvoice(
     xmlText,
     ...(spreadsheetId ? { spreadsheetId } : {}),
   }).then(normalizeIssuedInvoice)
+}
+
+export function fetchInvoiceExportPage(token: string, options: InvoiceExportOptions, spreadsheetId: string) {
+  return requestGas<InvoiceExportPage>({
+    action: 'exportInvoiceDocuments',
+    token,
+    options,
+    spreadsheetId,
+  })
 }

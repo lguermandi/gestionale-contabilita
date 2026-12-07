@@ -2,13 +2,15 @@ import { useMemo, useState } from 'react'
 import { getInvoicePaymentStatus, type IssuedInvoice } from '../../../domain/invoicing'
 
 const inputClass = 'min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
-const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
+const numberIt = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 interface InvoiceListProps {
   invoices: IssuedInvoice[]
   year: number
   archivingInvoiceId: string
   onNewInvoice: () => void
+  onExport: () => void
+  canExport: boolean
   onPdf: (invoice: IssuedInvoice) => void
   onXml: (invoice: IssuedInvoice) => void
   onArchive: (invoice: IssuedInvoice) => void
@@ -20,6 +22,8 @@ export function InvoiceList({
   year,
   archivingInvoiceId,
   onNewInvoice,
+  onExport,
+  canExport,
   onPdf,
   onXml,
   onArchive,
@@ -75,7 +79,7 @@ export function InvoiceList({
         invoice.data,
         invoice.cliente.ragioneSociale,
         invoice.linee.map((line) => line.descrizione).join('; '),
-        String(invoice.totali.totale),
+        numberIt.format(invoice.totali.totale),
         getInvoicePaymentStatus(invoice),
       ]),
     ]
@@ -97,7 +101,10 @@ export function InvoiceList({
         <label className="min-w-60 flex-1 text-sm text-stone-600">Ricerca fatture
           <input className={`${inputClass} mt-1`} type="search" placeholder="Numero, cliente o descrizione…" value={query} onChange={(event) => updateFilter(setQuery, event.target.value)} />
         </label>
-        <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={onNewInvoice}>Nuova fattura</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="min-h-10 border border-emerald-800 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-50" onClick={onExport} disabled={!canExport}>Esporta ZIP</button>
+          <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={onNewInvoice}>Nuova fattura</button>
+        </div>
         <div className="grid w-full gap-3 md:grid-cols-4">
           <label className="text-sm text-stone-600">Cliente
             <input className={`${inputClass} mt-1`} type="search" value={customerQuery} onChange={(event) => updateFilter(setCustomerQuery, event.target.value)} placeholder="Cerca cliente" />
@@ -129,7 +136,7 @@ export function InvoiceList({
           <thead className="bg-slate-100 text-xs uppercase text-stone-500">
             <tr>
               <th className="w-12 px-4 py-3"><input type="checkbox" aria-label="Seleziona fatture visibili" checked={pagedInvoices.length > 0 && pagedInvoices.every((invoice) => selectedIds.includes(invoice.id))} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...new Set([...current, ...pagedInvoices.map((invoice) => invoice.id)])] : current.filter((id) => !pagedInvoices.some((invoice) => invoice.id === id)))} /></th>
-              <th className="px-4 py-3">N.</th><th className="px-4 py-3">Cliente</th><th className="px-4 py-3">Oggetto</th><th className="px-4 py-3 text-right">Importo</th><th className="px-4 py-3">Data</th><th className="px-4 py-3">Stato</th><th className="px-4 py-3">Scadenza</th><th className="px-4 py-3"><span className="sr-only">Azioni</span></th>
+              <th className="px-4 py-3">N.</th><th className="px-4 py-3">Cliente</th><th className="px-4 py-3">Oggetto</th><th className="px-4 py-3 text-right">Importo (EUR)</th><th className="px-4 py-3">Data</th><th className="px-4 py-3">Stato</th><th className="px-4 py-3">Scadenza</th><th className="px-4 py-3"><span className="sr-only">Azioni</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-100">
@@ -141,7 +148,7 @@ export function InvoiceList({
                   <td className="px-4 py-4 font-semibold">{invoice.numero}</td>
                   <td className="px-4 py-4">{invoice.cliente.ragioneSociale}</td>
                   <td className="max-w-56 truncate px-4 py-4" title={invoice.linee.map((line) => line.descrizione).join(', ')}>{invoice.linee.map((line) => line.descrizione).join(', ') || '—'}</td>
-                  <td className="px-4 py-4 text-right font-semibold tabular-nums">{euro.format(invoice.totali.totale)}</td>
+                  <td className="px-4 py-4 text-right font-semibold tabular-nums">{numberIt.format(invoice.totali.totale)}</td>
                   <td className="px-4 py-4">{new Date(`${invoice.data}T00:00:00`).toLocaleDateString('it-IT')}</td>
                   <td className="px-4 py-4"><span className={`inline-flex px-2 py-1 text-xs font-medium ${paymentStatus === 'Saldata' ? 'bg-emerald-100 text-emerald-900' : paymentStatus === 'Scaduta' ? 'bg-rose-100 text-rose-900' : paymentStatus === 'Autofattura' || paymentStatus === 'Nota di credito' ? 'bg-slate-100 text-slate-700' : paymentStatus === 'Parziale' ? 'bg-indigo-100 text-indigo-900' : 'bg-amber-100 text-amber-900'}`}>{paymentStatus}</span></td>
                   <td className="px-4 py-4">{invoice.pagamento?.scadenza ? new Date(`${invoice.pagamento.scadenza}T00:00:00`).toLocaleDateString('it-IT') : '—'}</td>

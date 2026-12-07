@@ -44,15 +44,51 @@ function doPost(event) {
     } else if (payload.action === 'getTransactionHistory') {
       data = getTransactionHistory_(payload.token, payload.anno, payload.entity, payload.spreadsheetId);
     } else if (payload.action === 'appendTransaction') {
-      data = appendTransaction_(payload.token, payload.transaction, payload.entity, payload.spreadsheetId);
+      data = appendTransaction_(payload.token, payload.transaction, payload.entity, payload.spreadsheetId, payload.administrativeUnlock);
+    } else if (payload.action === 'updateTransaction') {
+      data = updateTransaction_(payload.token, payload.transaction, payload.entity, payload.spreadsheetId, payload.administrativeUnlock);
+    } else if (payload.action === 'deleteTransaction') {
+      data = deleteTransaction_(payload.token, payload.transactionId, payload.entity, payload.spreadsheetId, payload.administrativeUnlock);
+    } else if (payload.action === 'getAccountingModuleRecords') {
+      data = getAccountingModuleRecords_(payload.token, payload.module, payload.spreadsheetId);
+    } else if (payload.action === 'saveAccountingModuleRecord') {
+      data = saveAccountingModuleRecord_(payload.token, payload.module, payload.record, payload.spreadsheetId);
+    } else if (payload.action === 'deleteAccountingModuleRecord') {
+      data = deleteAccountingModuleRecord_(payload.token, payload.module, payload.recordId, payload.spreadsheetId);
+    } else if (payload.action === 'getAccountingLockConfig') {
+      data = getAccountingLockConfig_(payload.token, payload.spreadsheetId);
+    } else if (payload.action === 'saveAccountingLockConfig') {
+      data = saveAccountingLockConfig_(payload.token, payload.config, payload.spreadsheetId);
+    } else if (payload.action === 'getAccountingClosureRecords') {
+      data = getAccountingClosureRecords_(payload.token, payload.spreadsheetId);
+    } else if (payload.action === 'saveAccountingClosureRecord') {
+      data = saveAccountingClosureRecord_(payload.token, payload.record, payload.spreadsheetId);
+    } else if (payload.action === 'getAccountingAuditLog') {
+      data = getAccountingAuditLog_(payload.token, payload.spreadsheetId);
     } else if (payload.action === 'getInvoices') {
       data = getInvoices_(payload.token, payload.anno, payload.spreadsheetId);
     } else if (payload.action === 'registerDocumentPayment') {
-      data = registerDocumentPayment_(payload.token, payload.documentType, payload.documentId, payload.payment, payload.spreadsheetId);
+      data = registerDocumentPayment_(payload.token, payload.documentType, payload.documentId, payload.payment, payload.spreadsheetId, payload.administrativeUnlock);
     } else if (payload.action === 'getCustomers') {
       data = getCustomers_(payload.token, payload.spreadsheetId);
     } else if (payload.action === 'saveCustomer') {
       data = saveCustomer_(payload.token, payload.customer, payload.spreadsheetId);
+    } else if (payload.action === 'getRecurringInvoiceRules') {
+      data = getRecurringInvoiceRules_(payload.token, payload.spreadsheetId);
+    } else if (payload.action === 'saveRecurringInvoiceRule') {
+      data = saveRecurringInvoiceRule_(payload.token, payload.rule, payload.spreadsheetId);
+    } else if (payload.action === 'deleteRecurringInvoiceRule') {
+      data = deleteRecurringInvoiceRule_(payload.token, payload.ruleId, payload.spreadsheetId);
+    } else if (payload.action === 'getDueRecurringInvoices') {
+      data = getDueRecurringInvoicesForSession_(payload.token, payload.asOfDate, payload.spreadsheetId);
+    } else if (payload.action === 'runRecurringInvoices') {
+      data = runRecurringInvoices_(payload.token, payload.asOfDate, payload.confirmAutoIssue, payload.spreadsheetId);
+    } else if (payload.action === 'getRecurringInvoiceDrafts') {
+      data = getRecurringInvoiceDrafts_(payload.token, payload.spreadsheetId);
+    } else if (payload.action === 'deleteRecurringInvoiceDraft') {
+      data = deleteRecurringInvoiceDraft_(payload.token, payload.draftId, payload.spreadsheetId);
+    } else if (payload.action === 'confirmRecurringInvoiceDraft') {
+      data = confirmRecurringInvoiceDraft_(payload.token, payload.draftId, payload.spreadsheetId);
     } else if (payload.action === 'getCreditNotes') {
       data = getCreditNotes_(payload.token, payload.anno, payload.spreadsheetId);
     } else if (payload.action === 'issueCreditNote') {
@@ -69,6 +105,8 @@ function doPost(event) {
       data = issueInvoice_(payload.token, payload.invoice, payload.spreadsheetId);
     } else if (payload.action === 'archiveInvoice') {
       data = archiveInvoice_(payload.token, payload.invoice, payload.pdfBase64, payload.xmlText, payload.spreadsheetId);
+    } else if (payload.action === 'exportInvoiceDocuments') {
+      data = exportInvoiceDocuments_(payload.token, payload.options, payload.spreadsheetId);
     } else if (payload.action === 'getPayrollWorkers') {
       data = getPayrollWorkers_(payload.token, payload.spreadsheetId);
     } else if (payload.action === 'savePayrollWorker') {
@@ -454,12 +492,131 @@ function getTransactionHistory_(token, anno, entity, spreadsheetId) {
   };
 }
 
-function appendTransaction_(token, transaction, entity, spreadsheetId) {
-  requireSession_(token);
+function appendTransaction_(token, transaction, entity, spreadsheetId, administrativeUnlock) {
+  const session = requireSession_(token);
+  const prepared = prepareLedgerTransaction_(transaction);
+  const year = prepared.data.slice(0, 4);
+  const sheetName = spreadsheetId ? year : ledgerSheetName_(year, entity);
+  const spreadsheet = getMovementSpreadsheetForSession_(token, spreadsheetId);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    let sheet = spreadsheet && spreadsheet.getSheetByName(sheetName);
+    if (sheet && sheet.getLastRow() > 0) {
+      const existingIds = sheet.getRange(1, 2, sheet.getLastRow(), 1).getValues().flat();
+      if (existingIds.includes(prepared.id)) {
+        return { id: prepared.id, duplicate: true };
+      }
+    }
+    assertAccountingPeriodUnlocked_(token, prepared.data, spreadsheetId, administrativeUnlock);
+    if (!sheet && spreadsheetId && spreadsheet) {
+      sheet = createLedgerYearSheet_(spreadsheet, sheetName);
+    }
+    if (!sheet && entity === 'business' && spreadsheet) {
+      sheet = createLedgerYearSheet_(spreadsheet, sheetName);
+    }
+    if (!sheet) throw new Error('Non esiste un foglio contabile per l\'anno ' + year + '.');
+    ensureMovementHeaders_(sheet);
+    const storedRows = prepared.rows.map(row => row.concat([
+      prepared.documentType, prepared.documentId
+    ]));
+    writeMovementRows_(sheet, storedRows);
+    appendAccountingAuditLog_(spreadsheet, session, 'create',
+      prepared.id, `Creata registrazione di Prima Nota del ${prepared.data}.`, {
+        data: prepared.data,
+        movimenti: prepared.rows.length
+      });
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  return { id: prepared.id, duplicate: false };
+}
+
+function updateTransaction_(token, transaction, entity, spreadsheetId, administrativeUnlock) {
+  const session = requireSession_(token);
+  const prepared = prepareLedgerTransaction_(transaction);
+  const spreadsheet = getMovementSpreadsheetForSession_(token, spreadsheetId);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sourceRows = findLedgerRowsById_(spreadsheet, prepared.id, entity, spreadsheetId);
+    if (!sourceRows.length) throw new Error('La registrazione da aggiornare non è stata trovata.');
+    const sourceYears = [...new Set(sourceRows.map(item => item.year))];
+    if (sourceYears.length !== 1) {
+      throw new Error('L’identificativo della registrazione è presente in più esercizi.');
+    }
+    const originalDate = normalizeLedgerDate_(sourceRows[0].date);
+    if (!originalDate || sourceRows.some(item => normalizeLedgerDate_(item.date) !== originalDate)) {
+      throw new Error('Le righe della registrazione esistente hanno date incoerenti.');
+    }
+    assertAccountingPeriodUnlocked_(token, originalDate, spreadsheetId, administrativeUnlock);
+    assertAccountingPeriodUnlocked_(token, prepared.data, spreadsheetId, administrativeUnlock);
+
+    const year = prepared.data.slice(0, 4);
+    const targetName = spreadsheetId ? year : ledgerSheetName_(year, entity);
+    let targetSheet = spreadsheet.getSheetByName(targetName);
+    if (!targetSheet) targetSheet = createLedgerYearSheet_(spreadsheet, targetName);
+    ensureMovementHeaders_(targetSheet);
+    const storedRows = prepared.rows.map(row => row.concat([
+      prepared.documentType, prepared.documentId
+    ]));
+    writeMovementRows_(targetSheet, storedRows);
+
+    sourceRows.sort((left, right) => right.row - left.row).forEach(item => {
+      item.sheet.deleteRow(item.row);
+    });
+    appendAccountingAuditLog_(spreadsheet, session, 'update', prepared.id,
+      `Aggiornata registrazione di Prima Nota ${prepared.id}.`, {
+        dataPrecedente: originalDate,
+        dataNuova: prepared.data,
+        movimenti: prepared.rows.length
+      });
+    SpreadsheetApp.flush();
+    return { id: prepared.id, updated: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteTransaction_(token, transactionId, entity, spreadsheetId, administrativeUnlock) {
+  const session = requireSession_(token);
+  const id = String(transactionId || '');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    throw new Error('Identificativo della registrazione non valido.');
+  }
+  const spreadsheet = getMovementSpreadsheetForSession_(token, spreadsheetId);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sourceRows = findLedgerRowsById_(spreadsheet, id, entity, spreadsheetId);
+    if (!sourceRows.length) throw new Error('La registrazione da eliminare non è stata trovata.');
+    const sourceYears = [...new Set(sourceRows.map(item => item.year))];
+    if (sourceYears.length !== 1) {
+      throw new Error('L’identificativo della registrazione è presente in più esercizi.');
+    }
+    const originalDate = normalizeLedgerDate_(sourceRows[0].date);
+    if (!originalDate || sourceRows.some(item => normalizeLedgerDate_(item.date) !== originalDate)) {
+      throw new Error('Le righe della registrazione esistente hanno date incoerenti.');
+    }
+    assertAccountingPeriodUnlocked_(token, originalDate, spreadsheetId, administrativeUnlock);
+    sourceRows.sort((left, right) => right.row - left.row).forEach(item => {
+      item.sheet.deleteRow(item.row);
+    });
+    appendAccountingAuditLog_(spreadsheet, session, 'delete', id,
+      `Eliminata registrazione di Prima Nota ${id}.`, { data: originalDate });
+    SpreadsheetApp.flush();
+    return { id: id, deleted: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function prepareLedgerTransaction_(transaction) {
   const date = String(transaction && transaction.data || '');
   const id = String(transaction && transaction.id || '');
   const movements = transaction && transaction.movimenti;
-
   const parsedDate = new Date(date + 'T00:00:00.000Z');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
     || isNaN(parsedDate.getTime())
@@ -493,54 +650,56 @@ function appendTransaction_(token, transaction, entity, spreadsheetId) {
     totalCredit += creditCents;
     return [date, id, account, description, management, debitCents / 100, creditCents / 100];
   });
-
   if (totalDebit <= 0 || totalDebit !== totalCredit) {
     throw new Error('La registrazione non è bilanciata.');
   }
 
-  const year = date.slice(0, 4);
-  const sheetName = spreadsheetId ? year : ledgerSheetName_(year, entity);
-  const spreadsheet = getMovementSpreadsheetForSession_(token, spreadsheetId);
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    let sheet = spreadsheet && spreadsheet.getSheetByName(sheetName);
-    if (!sheet && spreadsheetId && spreadsheet) {
-      sheet = spreadsheet.insertSheet(sheetName);
-      sheet.getRange(1, 1, 1, ENTITY_MOVEMENT_HEADERS_.length)
-        .setValues([ENTITY_MOVEMENT_HEADERS_])
-        .setFontWeight('bold');
-      sheet.setFrozenRows(1);
-    }
-    if (!sheet && entity === 'business' && spreadsheet) sheet = spreadsheet.insertSheet(sheetName);
-    if (!sheet) throw new Error('Non esiste un foglio contabile per l\'anno ' + year + '.');
-    ensureMovementHeaders_(sheet);
-    const lastRow = sheet.getLastRow();
-    if (lastRow > 0) {
-      const existingIds = sheet.getRange(1, 2, lastRow, 1).getValues().flat();
-      if (existingIds.includes(id)) {
-        return { id: id, duplicate: true };
-      }
-    }
-    const documentType = sanitizeString_(transaction && transaction.relatedDocumentType);
-    const documentId = sanitizeString_(transaction && transaction.relatedDocumentId);
-    if (documentType && !['invoice', 'expense', 'credit-note'].includes(documentType)) {
-      throw new Error('Tipo documento collegato non valido.');
-    }
-    if (Boolean(documentType) !== Boolean(documentId)) {
-      throw new Error('Riferimento al documento collegato incompleto.');
-    }
-    if (documentId && !/^[0-9a-f-]{36}$/i.test(documentId)) {
-      throw new Error('Identificativo del documento collegato non valido.');
-    }
-    const storedRows = rows.map(row => row.concat([documentType, documentId]));
-    writeMovementRows_(sheet, storedRows);
-    SpreadsheetApp.flush();
-  } finally {
-    lock.releaseLock();
+  const documentType = sanitizeString_(transaction && transaction.relatedDocumentType);
+  const documentId = sanitizeString_(transaction && transaction.relatedDocumentId);
+  if (documentType && !['invoice', 'expense', 'credit-note'].includes(documentType)) {
+    throw new Error('Tipo documento collegato non valido.');
   }
+  if (Boolean(documentType) !== Boolean(documentId)) {
+    throw new Error('Riferimento al documento collegato incompleto.');
+  }
+  if (documentId && !/^[0-9a-f-]{36}$/i.test(documentId)) {
+    throw new Error('Identificativo del documento collegato non valido.');
+  }
+  return {
+    data: date,
+    id: id,
+    rows: rows,
+    documentType: documentType,
+    documentId: documentId
+  };
+}
 
-  return { id: id, duplicate: false };
+function findLedgerRowsById_(spreadsheet, transactionId, entity, spreadsheetId) {
+  const yearPattern = spreadsheetId
+    ? /^(\d{4})$/
+    : entity === 'business' ? /^AZIENDA_(\d{4})$/ : /^(\d{4})$/;
+  return spreadsheet.getSheets().flatMap(sheet => {
+    const match = sheet.getName().match(yearPattern);
+    if (!match || sheet.getLastRow() < 2) return [];
+    const ids = sheet.getRange(2, 2, sheet.getLastRow() - 1, 1).getValues().flat();
+    return ids.flatMap((id, index) => String(id) === transactionId
+      ? [{
+        sheet: sheet,
+        row: index + 2,
+        year: match[1],
+        date: sheet.getRange(index + 2, 1).getValue()
+      }]
+      : []);
+  });
+}
+
+function createLedgerYearSheet_(spreadsheet, sheetName) {
+  const sheet = spreadsheet.insertSheet(sheetName);
+  sheet.getRange(1, 1, 1, ENTITY_MOVEMENT_HEADERS_.length)
+    .setValues([ENTITY_MOVEMENT_HEADERS_])
+    .setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  return sheet;
 }
 
 function ledgerSheetName_(year, entity) {
@@ -554,7 +713,8 @@ function ledgerSheetName_(year, entity) {
 function getInvoices_(token, anno, spreadsheetId) {
   requireSession_(token);
   const year = String(anno || '');
-  if (!/^\d{4}$/.test(year)) throw new Error('Anno non valido.');
+  const allYears = year === 'all';
+  if (!allYears && !/^\d{4}$/.test(year)) throw new Error('Anno non valido.');
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   const sheet = spreadsheet && spreadsheet.getSheetByName('Fatture');
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -562,7 +722,8 @@ function getInvoices_(token, anno, spreadsheetId) {
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues()
     .filter(row => row[6] === 'emessa')
     .map(row => JSON.parse(row[7]))
-    .filter(invoice => String(invoice.data || '').slice(0, 4) === year
+    .filter(invoice => allYears
+      || String(invoice.data || '').slice(0, 4) === year
       || (Array.isArray(invoice.payments) && invoice.payments.some(payment => String(payment.data || '').slice(0, 4) === year))
       || hasReverseChargeDeadlineInYear_(invoice, year))
     .sort((left, right) => right.numero.localeCompare(left.numero));
@@ -578,8 +739,8 @@ function hasReverseChargeDeadlineInYear_(invoice, year) {
   return issueYear + (issueMonth === 12 ? 1 : 0) === Number(year);
 }
 
-function registerDocumentPayment_(token, documentType, documentId, sourcePayment, spreadsheetId) {
-  requireSession_(token);
+function registerDocumentPayment_(token, documentType, documentId, sourcePayment, spreadsheetId, administrativeUnlock) {
+  const session = requireSession_(token);
   if (!['invoice', 'expense'].includes(String(documentType || ''))) {
     throw new Error('Tipo documento non valido per la registrazione del pagamento.');
   }
@@ -620,6 +781,7 @@ function registerDocumentPayment_(token, documentType, documentId, sourcePayment
     if (existing) {
       return { payment: existing, duplicate: true, remaining: getDocumentPaymentRemainingCents_(documentType, document, payments) / 100 };
     }
+    assertAccountingPeriodUnlocked_(token, date, spreadsheetId, administrativeUnlock);
 
     const isInvoice = documentType === 'invoice';
     const invoiceType = String(document.documentType || document.tipoDocumento || 'TD01');
@@ -683,6 +845,12 @@ function registerDocumentPayment_(token, documentType, documentId, sourcePayment
       });
     }
     sheet.getRange(rowIndex, 8).setValue(JSON.stringify(document));
+    appendAccountingAuditLog_(spreadsheet, session, 'create', transactionId,
+      `${isInvoice ? 'Registrato incasso' : 'Registrato pagamento'} ${documentNumber} del ${date}.`, {
+        documentType: documentType,
+        documentId: id,
+        importo: payment.importo
+      });
     SpreadsheetApp.flush();
     return {
       payment: payment,
@@ -717,7 +885,7 @@ function getCustomers_(token, spreadsheetId) {
   requireSession_(token);
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   if (!spreadsheet) throw new Error('Il progetto Apps Script non è collegato al foglio contabile.');
-  const sheet = spreadsheet.getSheetByName('Clienti');
+  const sheet = getOrCreateSheet_(spreadsheet, 'Clienti', ['ID', 'Dettaglio JSON']);
   if (!sheet || sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues()
     .map(row => JSON.parse(row[1]))
@@ -749,6 +917,10 @@ function normalizeCustomer_(source) {
   const customer = source || {};
   const id = String(customer.id || '');
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Identificativo cliente non valido.');
+  const defaultDiscount = customer.defaultDiscount === undefined || customer.defaultDiscount === null
+    ? undefined
+    : normalizeClientDiscount_(customer.defaultDiscount);
+  const serviceRates = customer.serviceRates === undefined ? undefined : normalizeClientServiceRates_(customer.serviceRates);
   const normalized = {
     id: id,
     ragioneSociale: sanitizeString_(customer.ragioneSociale),
@@ -763,7 +935,10 @@ function normalizeCustomer_(source) {
     tipologia: sanitizeString_(customer.tipologia),
     cap: sanitizeString_(customer.cap),
     comune: sanitizeString_(customer.comune),
-    telefono: sanitizeString_(customer.telefono)
+    telefono: sanitizeString_(customer.telefono),
+    defaultDiscount: defaultDiscount,
+    serviceRates: serviceRates,
+    crmNotes: sanitizeString_(customer.crmNotes)
   };
   if (!normalized.ragioneSociale || (!normalized.partitaIva && !normalized.codiceFiscale)) {
     throw new Error('Ragione sociale e partita IVA o codice fiscale sono obbligatori.');
@@ -772,6 +947,51 @@ function normalizeCustomer_(source) {
     throw new Error('Email cliente non valida.');
   }
   return normalized;
+}
+
+function normalizeClientDiscount_(source) {
+  const discount = source || {};
+  const type = String(discount.type || '');
+  if (type === 'percent') {
+    const value = Number(discount.value);
+    if (!isFinite(value) || value < 0 || value > 100) {
+      throw new Error('Lo sconto percentuale cliente deve essere compreso tra 0 e 100.');
+    }
+    return { type: 'percent', value: value };
+  }
+  if (type === 'fixed') {
+    const amountPerUnit = Number(discount.amountPerUnit);
+    if (!isFinite(amountPerUnit) || amountPerUnit < 0) {
+      throw new Error('Lo sconto fisso per unità cliente deve essere un importo non negativo.');
+    }
+    return { type: 'fixed', amountPerUnit: Math.round(amountPerUnit * 100) / 100 };
+  }
+  throw new Error('Tipo di sconto cliente non valido.');
+}
+
+function normalizeClientServiceRates_(source) {
+  if (!Array.isArray(source) || source.length > 100) {
+    throw new Error('Il listino cliente deve contenere al massimo 100 tariffe.');
+  }
+  const seenServiceIds = new Set();
+  return source.map(rate => {
+    const serviceId = sanitizeString_(rate && rate.serviceId);
+    if (!serviceId || seenServiceIds.has(serviceId)) {
+      throw new Error('Gli identificativi dei servizi nel listino cliente devono essere univoci.');
+    }
+    seenServiceIds.add(serviceId);
+    const normalized = { serviceId: serviceId };
+    ['unitPrice', 'hourlyRate'].forEach(key => {
+      if (rate[key] === undefined || rate[key] === null || rate[key] === '') return;
+      const amount = Number(rate[key]);
+      if (!isFinite(amount) || amount < 0) throw new Error('Le tariffe del cliente devono essere importi non negativi.');
+      normalized[key] = Math.round(amount * 100) / 100;
+    });
+    if (normalized.unitPrice === undefined && normalized.hourlyRate === undefined) {
+      throw new Error('Ogni tariffa cliente deve indicare un prezzo unitario o orario.');
+    }
+    return normalized;
+  });
 }
 
 function getCreditNotes_(token, anno, spreadsheetId) {
@@ -954,14 +1174,16 @@ function saveBusinessCounterpartyRow_(spreadsheet, sheetName, customer) {
 function getExpenses_(token, anno, spreadsheetId) {
   requireSession_(token);
   const year = String(anno || '');
-  if (!/^\d{4}$/.test(year)) throw new Error('Anno non valido.');
+  const allYears = year === 'all';
+  if (!allYears && !/^\d{4}$/.test(year)) throw new Error('Anno non valido.');
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   const sheet = spreadsheet && spreadsheet.getSheetByName('Spese');
   if (!sheet || sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues()
     .filter(row => row[6] === 'registrata')
     .map(row => JSON.parse(row[7]))
-    .filter(expense => String(expense.data || '').slice(0, 4) === year
+    .filter(expense => allYears
+      || String(expense.data || '').slice(0, 4) === year
       || (Array.isArray(expense.payments) && expense.payments.some(payment => String(payment.data || '').slice(0, 4) === year)))
     .sort((left, right) => right.data.localeCompare(left.data));
 }
@@ -1383,16 +1605,25 @@ function issueInvoice_(token, source, spreadsheetId) {
     const invoiceSheet = getOrCreateSheet_(spreadsheet, 'Fatture', [
       'ID', 'Anno', 'Numero', 'Data', 'Cliente', 'Totale', 'Stato', 'Dettaglio JSON'
     ]);
-    const ledgerSheet = getEntityLedgerSheet_(movementsSpreadsheet, year, spreadsheetId);
+    const invoiceRowById = findInvoiceRow_(invoiceSheet, invoice.id);
+    const recurringRow = invoice.recurringRuleId && invoice.recurringPeriod
+      ? findRecurringInvoiceRow_(invoiceSheet, invoice.recurringRuleId, invoice.recurringPeriod)
+      : 0;
+    const existingRow = invoiceRowById || recurringRow;
+    const existingInvoice = existingRow
+      ? JSON.parse(invoiceSheet.getRange(existingRow, 8).getValue())
+      : null;
+    const ledgerYear = existingInvoice ? String(existingInvoice.data).slice(0, 4) : year;
+    const ledgerSheet = getEntityLedgerSheet_(movementsSpreadsheet, ledgerYear, spreadsheetId);
     ensureMovementHeaders_(ledgerSheet);
-    const existingRow = findInvoiceRow_(invoiceSheet, invoice.id);
     let issued;
     let rowIndex = existingRow;
 
     if (existingRow) {
-      issued = JSON.parse(invoiceSheet.getRange(existingRow, 8).getValue());
-      if (issued.stato === 'emessa' && ledgerHasTransaction_(ledgerSheet, invoice.id)) {
+      issued = existingInvoice;
+      if (issued.stato === 'emessa' && ledgerHasTransaction_(ledgerSheet, issued.id)) {
         issued.duplicate = true;
+        removeRecurringInvoiceDraftByInvoice_(spreadsheet, invoice);
         return issued;
       }
     } else {
@@ -1422,6 +1653,7 @@ function issueInvoice_(token, source, spreadsheetId) {
     invoiceSheet.getRange(rowIndex, 6, 1, 3).setValues([[
       issued.totali.totale, issued.stato, JSON.stringify(issued)
     ]]);
+    removeRecurringInvoiceDraftByInvoice_(spreadsheet, issued);
     issued.duplicate = false;
     SpreadsheetApp.flush();
     return issued;
@@ -1553,7 +1785,14 @@ function normalizeInvoice_(source) {
     tipologia: sanitizeString_(customer.tipologia),
     cap: sanitizeString_(customer.cap),
     comune: sanitizeString_(customer.comune),
-    telefono: sanitizeString_(customer.telefono)
+    telefono: sanitizeString_(customer.telefono),
+    defaultDiscount: customer.defaultDiscount === undefined || customer.defaultDiscount === null
+      ? undefined
+      : normalizeClientDiscount_(customer.defaultDiscount),
+    serviceRates: customer.serviceRates === undefined
+      ? undefined
+      : normalizeClientServiceRates_(customer.serviceRates),
+    crmNotes: sanitizeString_(customer.crmNotes)
   };
   if (!cliente.ragioneSociale || (!cliente.partitaIva && !cliente.codiceFiscale)) throw new Error('Dati cliente obbligatori mancanti.');
   if (cliente.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cliente.email)) throw new Error('Email cliente non valida.');
@@ -1577,6 +1816,17 @@ function normalizeInvoice_(source) {
   const linee = lines.map(line => {
     const quantita = Number(line.quantita);
     const prezzoUnitario = Number(line.prezzoUnitario);
+    const prezzoBaseUnitario = line.prezzoBaseUnitario === undefined
+      ? undefined
+      : Number(line.prezzoBaseUnitario);
+    const scontoUnitario = line.scontoUnitario === undefined
+      ? prezzoBaseUnitario === undefined
+        ? undefined
+        : Math.round((prezzoBaseUnitario - prezzoUnitario) * 100) / 100
+      : Number(line.scontoUnitario);
+    const scontoPercentuale = line.scontoPercentuale === undefined
+      ? undefined
+      : Number(line.scontoPercentuale);
     const descrizione = sanitizeString_(line.descrizione);
     const sourceRate = line.aliquotaIva === undefined || line.aliquotaIva === null
       ? Number(invoice.aliquotaIva)
@@ -1585,12 +1835,42 @@ function normalizeInvoice_(source) {
     if (!descrizione || !isFinite(quantita) || quantita <= 0 || !isFinite(prezzoUnitario) || prezzoUnitario < 0) {
       throw new Error('Voce fattura non valida.');
     }
+    if (prezzoBaseUnitario !== undefined
+      && (!isFinite(prezzoBaseUnitario) || prezzoBaseUnitario < prezzoUnitario)) {
+      throw new Error('Prezzo base fattura non valido.');
+    }
+    if (scontoPercentuale !== undefined && scontoPercentuale > 0 && prezzoBaseUnitario === undefined) {
+      throw new Error('Il prezzo base è obbligatorio per tracciare lo sconto percentuale.');
+    }
+    if (scontoUnitario !== undefined
+      && (!isFinite(scontoUnitario) || scontoUnitario < 0
+        || (scontoUnitario > 0 && prezzoBaseUnitario === undefined)
+        || (prezzoBaseUnitario !== undefined && scontoUnitario > prezzoBaseUnitario)
+        || (prezzoBaseUnitario !== undefined
+          && Math.abs(scontoUnitario - Math.round((prezzoBaseUnitario - prezzoUnitario) * 100) / 100) > 0.01))) {
+      throw new Error('Sconto unitario fattura non valido.');
+    }
+    if (scontoPercentuale !== undefined
+      && (!isFinite(scontoPercentuale) || scontoPercentuale < 0 || scontoPercentuale > 100)) {
+      throw new Error('Sconto percentuale fattura non valido.');
+    }
+    if (scontoPercentuale !== undefined && prezzoBaseUnitario !== undefined
+      && Math.abs(prezzoUnitario - Math.round(prezzoBaseUnitario * (1 - scontoPercentuale / 100) * 100) / 100) > 0.01) {
+      throw new Error('Lo sconto percentuale non corrisponde al prezzo unitario fattura.');
+    }
     if (!isFinite(aliquotaIva) || aliquotaIva < 0 || aliquotaIva > 100) throw new Error('Aliquota IVA fattura non valida.');
     return {
       id: String(line.id || ''),
       descrizione,
       quantita,
       prezzoUnitario,
+      serviceId: sanitizeString_(line.serviceId),
+      prezzoBaseUnitario: prezzoBaseUnitario,
+      scontoPercentuale: scontoPercentuale,
+      scontoUnitario: scontoUnitario,
+      originePrezzo: ['tariffa_cliente', 'catalogo', 'manuale'].includes(line.originePrezzo)
+        ? line.originePrezzo
+        : undefined,
       aliquotaIva,
       revenueAccount: sanitizeString_(line.revenueAccount),
       costAccount: sanitizeString_(line.costAccount),
@@ -1674,6 +1954,12 @@ function normalizeInvoice_(source) {
     throw new Error('Marca da bollo o conto contabile non valido.');
   }
   if (pagamento.incassata && !conti.incassi) throw new Error('Configura il conto per gli incassi già ricevuti.');
+  const recurringRuleId = sanitizeString_(invoice.recurringRuleId);
+  const recurringPeriod = sanitizeString_(invoice.recurringPeriod);
+  if (Boolean(recurringRuleId) !== Boolean(recurringPeriod)
+    || (recurringPeriod && !/^\d{4}-\d{2}$/.test(recurringPeriod))) {
+    throw new Error('Riferimento alla regola ricorrente non valido.');
+  }
 
   const normalized = {
     id: String(invoice.id), data: date, cliente, linee,
@@ -1693,6 +1979,8 @@ function normalizeInvoice_(source) {
     linkedIssueTransactionId: sanitizeString_(invoice.linkedIssueTransactionId) || String(invoice.id),
     linkedInvoiceNumber: linkedInvoiceNumber,
     linkedInvoiceDate: linkedInvoiceDate,
+    recurringRuleId: recurringRuleId,
+    recurringPeriod: recurringPeriod,
     dataRicezione: sanitizeString_(invoice.dataRicezione),
     numeroDocumento: sanitizeString_(invoice.numeroDocumento),
     causale: sanitizeString_(invoice.causale),

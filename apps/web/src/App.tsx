@@ -35,6 +35,7 @@ const ExpensesPage = lazy(() => import('./features/expenses/ExpensesPage').then(
 const TaxPage = lazy(() => import('./features/tax/TaxPage').then((module) => ({ default: module.TaxPage })))
 const CompanySettingsPage = lazy(() => import('./features/settings/CompanySettingsPage').then((module) => ({ default: module.CompanySettingsPage })))
 const PayrollPage = lazy(() => import('./features/payroll/PayrollPage').then((module) => ({ default: module.PayrollPage })))
+const AccountingControlPage = lazy(() => import('./features/accounting/AccountingControlPage').then((module) => ({ default: module.AccountingControlPage })))
 
 function BusinessOnly({ children }: { children: ReactNode }) {
   const activeEntity = useEntityStore((state) => state.entities.find(
@@ -371,8 +372,8 @@ function AppShell() {
   )
   const years = Array.from({ length: 10 }, (_, index) => new Date().getFullYear() + 1 - index)
   const visibleNavigation = activeProfile === 'business'
-    ? [...navigation.slice(0, 3), { label: 'Fatturazione', to: '/fatturazione' }, { label: 'Spese', to: '/spese' }, { label: 'Paghe e collaboratori', to: '/paghe' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
-    : [...navigation.slice(0, 3), { label: 'Analisi storiche', to: '/analisi' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
+    ? [...navigation.slice(0, 3), { label: 'Contabilità e controlli', to: '/controllo' }, { label: 'Fatturazione', to: '/fatturazione' }, { label: 'Spese', to: '/spese' }, { label: 'Paghe e collaboratori', to: '/paghe' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
+    : [...navigation.slice(0, 3), { label: 'Contabilità e controlli', to: '/controllo' }, { label: 'Analisi storiche', to: '/analisi' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
 
   useEffect(() => {
     if (token) void loadEntities(token)
@@ -484,6 +485,7 @@ function AppShell() {
               ? <TransactionForm key={`${activeSpreadsheetId}-${year}`} year={year} entity={activeProfile} spreadsheetId={activeSpreadsheetId} accounts={reports.conti} managements={reports.gestioni} onSaved={() => void refresh(year, token, activeProfile, activeSpreadsheetId)} />
               : <p className="mx-auto max-w-6xl px-5 py-8 text-sm text-stone-600 md:px-8">Accedi a GAS e crea o seleziona un’entità dalle Impostazioni.</p>} />
             <Route path="/bilancio" element={<ReportsPage />} />
+            <Route path="/controllo" element={<AccountingControlPage year={year} />} />
             <Route path="/analisi" element={<PrivateOnly><HistoricalAnalysisPage /></PrivateOnly>} />
             <Route path="/fatturazione" element={<BusinessOnly><InvoicesPage key={year} year={year} /></BusinessOnly>} />
             <Route path="/spese" element={<BusinessOnly><ExpensesPage key={year} year={year} /></BusinessOnly>} />

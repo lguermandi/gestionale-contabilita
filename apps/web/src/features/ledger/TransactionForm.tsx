@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { fetchAccountingLockConfig, saveTransaction } from '../../api/ledgerApi'
 import {
   validateTransaction,
   type LedgerMovement,
   type LedgerTransaction,
 } from '../../domain/accounting'
+import { assertPeriodUnlocked, type PeriodLockConfig } from '../../domain/accountingControls'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { queueTransaction } from '../../offline/offlineLedger'
 import { useOfflineSyncStore } from '../../stores/offlineSyncStore'
@@ -14,6 +16,15 @@ interface DraftMovement {
   gestione: string
   dare: string
   avere: string
+}
+
+function getPeriodLockMessage(date: string, config: PeriodLockConfig): string {
+  try {
+    assertPeriodUnlocked(date, config)
+    return ''
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Il periodo contabile è bloccato.'
+  }
 }
 
 const inputClass = 'min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
@@ -64,6 +75,7 @@ export function TransactionForm({
   onSaved: () => void
 }) {
   const token = useGasSessionStore((state) => state.token)
+  const clearToken = useGasSessionStore((state) => state.clearToken)
   const online = useOfflineSyncStore((state) => state.online)
   const [date, setDate] = useState(() => localDate(year))
   const [description, setDescription] = useState('')
@@ -71,6 +83,35 @@ export function TransactionForm({
   const [errors, setErrors] = useState<string[]>([])
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [lockData, setLockData] = useState<{
+    token: string
+    spreadsheetId: string
+    config?: PeriodLockConfig
+    error?: string
+  } | null>(null)
+  const [administrativeUnlockReason, setAdministrativeUnlockReason] = useState('')
+  const matchingLockData = lockData?.token === token && lockData.spreadsheetId === spreadsheetId
+    ? lockData
+    : null
+  const lockConfig = matchingLockData?.config || null
+  const lockConfigError = matchingLockData?.error || ''
+  const lockConfigLoading = Boolean(token && spreadsheetId && !matchingLockData)
+
+  useEffect(() => {
+    if (!token || !spreadsheetId) return
+    let active = true
+    void fetchAccountingLockConfig(token, spreadsheetId)
+      .then((config) => { if (active) setLockData({ token, spreadsheetId, config }) })
+      .catch((error: unknown) => {
+        if (!active) return
+        const message = error instanceof Error ? error.message : 'Impossibile verificare il Lock Date.'
+        setLockData({ token, spreadsheetId, error: message })
+        if (message.includes('SESSION_EXPIRED')) clearToken()
+      })
+    return () => { active = false }
+  }, [clearToken, spreadsheetId, token])
+
+  const blockedReason = lockConfig ? getPeriodLockMessage(date, lockConfig) : ''
 
   const totalDebit = movements.reduce((sum, movement) => sum + (Number(movement.dare) || 0), 0)
   const totalCredit = movements.reduce((sum, movement) => sum + (Number(movement.avere) || 0), 0)
@@ -88,6 +129,12 @@ export function TransactionForm({
     const transaction = { data: date, movimenti: ledgerMovements }
     const validationErrors = validateTransaction(transaction)
     if (date.slice(0, 4) !== String(year)) validationErrors.push(`La data deve appartenere all’esercizio ${year}.`)
+    if (token && online && lockConfigLoading) validationErrors.push('Attendi il controllo del Lock Date.')
+    if (token && online && lockConfigError) validationErrors.push(`Impossibile verificare il Lock Date: ${lockConfigError}`)
+    if (blockedReason && !administrativeUnlockReason.trim()) validationErrors.push(blockedReason)
+    if (blockedReason && administrativeUnlockReason.trim() && (!token || !online)) {
+      validationErrors.push('Lo sblocco amministrativo richiede connessione e sessione GAS attive.')
+    }
     setErrors(validationErrors)
     if (validationErrors.length) return
     setSaving(true)
@@ -97,17 +144,28 @@ export function TransactionForm({
         id: createId(),
         totale: totalDebit,
       }
-      await queueTransaction(record, entity, spreadsheetId)
-      setMessage(token && online
-        ? 'Registrazione salvata in locale; sincronizzazione avviata.'
-        : 'Registrazione salvata sul dispositivo, in attesa di rete e accesso GAS.')
-      window.dispatchEvent(new Event('accounting:sync-request'))
+      if (blockedReason && administrativeUnlockReason.trim()) {
+        if (!token || !online) throw new Error('Lo sblocco amministrativo richiede connessione e sessione GAS attive.')
+        await saveTransaction(token, record, entity, spreadsheetId, {
+          motivazione: administrativeUnlockReason.trim(),
+        })
+        setMessage('Registrazione autorizzata dall’amministratore e salvata in Prima Nota.')
+      } else {
+        await queueTransaction(record, entity, spreadsheetId)
+        setMessage(token && online
+          ? 'Registrazione salvata in locale; sincronizzazione avviata.'
+          : 'Registrazione salvata sul dispositivo, in attesa di rete e accesso GAS.')
+        window.dispatchEvent(new Event('accounting:sync-request'))
+      }
       setDescription('')
       setMovements([newMovement(), newMovement()])
       setErrors([])
+      setAdministrativeUnlockReason('')
       onSaved()
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Salvataggio locale non riuscito.')
+      const text = error instanceof Error ? error.message : 'Salvataggio non riuscito.'
+      if (text.includes('SESSION_EXPIRED')) clearToken()
+      setMessage(text)
     } finally {
       setSaving(false)
     }
@@ -164,6 +222,14 @@ export function TransactionForm({
         <h1 className="text-2xl font-semibold text-stone-900">Partita doppia</h1>
         <p className="mt-2 text-sm text-stone-600">Ogni registrazione deve quadrare prima di essere inviata al foglio annuale.</p>
       </div>
+      {lockConfigLoading && <p className="text-sm text-stone-500">Verifica Lock Date in corso…</p>}
+      {blockedReason && <div className="space-y-2 border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status">
+        <p>{blockedReason} Per proseguire è necessaria l’autorizzazione dell’amministratore contabile.</p>
+        <label className="block text-xs text-stone-700">Motivazione dello sblocco
+          <input className={`${inputClass} mt-1`} value={administrativeUnlockReason} onChange={(event) => setAdministrativeUnlockReason(event.target.value)} maxLength={300} placeholder="Indica il motivo della rettifica" />
+        </label>
+      </div>}
+      {lockConfigError && <p className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">Lock Date non caricato: {lockConfigError}. Il server applicherà comunque il controllo prima di salvare.</p>}
 
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Puoi registrare offline: i movimenti resteranno in coda fino all’accesso a GAS e al ripristino della rete.</p>}
 

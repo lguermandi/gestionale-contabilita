@@ -63,6 +63,13 @@ sono instradate al suo foglio; gli account provisionati successivamente hanno
 spazi separati. Un account già collegato al foglio contabile prima di questa
 versione mantiene i dati esistenti.
 
+Lo spreadsheet strutturale crea anche `Cespiti_Ammortamenti`,
+`Ratei_Risconti`, `Riconciliazioni_Bancarie`, `Audit_Log`, `Lock_Date` e
+`Chiusure_Esercizio`. `getEntities` e gli endpoint contabili creano questi fogli
+anche nelle entità legacy senza eliminare o migrare le righe esistenti. I record
+operativi sono salvati come JSON nella colonna `Dettaglio_JSON`; `Audit_Log` è
+append-only dalle API.
+
 ### Configurazione Google Drive Picker
 
 1. In Google Cloud crea/seleziona un progetto, abilita **Google Drive API** e
@@ -103,10 +110,18 @@ La risposta del deployment è leggibile dal browser dopo il redirect GAS.
 Il deployment deve includere le azioni JSON `login`, `getEntities`,
 `createNewEntity`, `getWorkspaceSetupStatus`, `initializeWorkspace`,
 `getCompanyProfile`, `saveCompanyProfile`, `getTransactions`,
-`getTransactionHistory`, `appendTransaction`, `getInvoices`, `getCustomers`,
-`saveCustomer`, `getCreditNotes`, `issueCreditNote`, `getSuppliers`,
-`saveSupplier`, `getExpenses`, `issueExpense` e `issueInvoice` implementate
-in `API.js`.
+`getTransactionHistory`, `appendTransaction`, `updateTransaction`,
+`deleteTransaction`, `getAccountingModuleRecords`,
+`saveAccountingModuleRecord`, `deleteAccountingModuleRecord`,
+`getAccountingLockConfig`, `saveAccountingLockConfig`,
+`getAccountingClosureRecords`, `saveAccountingClosureRecord`,
+`getAccountingAuditLog`, `getInvoices`, `registerDocumentPayment`, `getCustomers`, `saveCustomer`,
+`getRecurringInvoiceRules`, `saveRecurringInvoiceRule`,
+`deleteRecurringInvoiceRule`, `getDueRecurringInvoices`, `runRecurringInvoices`,
+`getRecurringInvoiceDrafts`, `deleteRecurringInvoiceDraft`,
+`confirmRecurringInvoiceDraft`, `exportInvoiceDocuments`, `getCreditNotes`,
+`issueCreditNote`, `getSuppliers`, `saveSupplier`, `getExpenses`, `issueExpense`
+e `issueInvoice` implementate in `API.js`.
 
 Le API contabili ricevono `spreadsheetId` (ID del file movimenti) per instradare
 le registrazioni al tab dell'anno richiesto. Le letture e scritture di anagrafiche,
@@ -118,6 +133,28 @@ preesistente.
 `getTransactionHistory` restituisce i movimenti dei fogli annuali esistenti fino
 all'anno richiesto; il prospetto patrimoniale li usa per riportare i saldi di
 chiusura come saldi iniziali dell'esercizio successivo.
+
+`getAccountingModuleRecords`, `saveAccountingModuleRecord` e
+`deleteAccountingModuleRecord` gestiscono cespiti, ratei/risconti e
+riconciliazioni tramite il campo `module` con il nome del foglio. Le azioni
+`getAccountingLockConfig`/`saveAccountingLockConfig`,
+`getAccountingClosureRecords`/`saveAccountingClosureRecord` e
+`getAccountingAuditLog` gestiscono periodi bloccati, chiusure e audit. La
+configurazione dei blocchi e la registrazione delle chiusure richiedono
+l'amministratore contabile: per impostazione predefinita è l'utente indicato da
+`APP_USERNAME`; in alternativa si può configurare `ACCOUNTING_ADMIN_USERNAME`
+nelle proprietà script.
+
+`appendTransaction`, `updateTransaction`, `deleteTransaction` e
+`registerDocumentPayment` controllano il Lock Date lato server usando l'entità selezionata.
+`getExpenses` accetta `anno: "all"` per includere le partite passive di tutti gli esercizi.
+Per intervenire su un periodo
+bloccato l'API accetta `administrativeUnlock: { motivazione: "..." }` solo per
+l'amministratore contabile e registra lo sblocco nell'audit log. Un flag inviato
+da un utente ordinario non aggira il blocco.
+
+Le prove GAS di persistenza, retrocompatibilità e controllo Lock Date si
+eseguono con `node --test gas/AccountingModules.test.cjs`.
 
 Dopo `clasp push`, crea una nuova versione del deployment Web App. L'accesso
 usa le credenziali GAS configurate sopra; il token di sessione resta in memoria
@@ -196,6 +233,23 @@ colonne. Nei fogli contabili annuali i riferimenti a fatture e spese usano le
 colonne `Documento_Tipo` e `Documento_ID`; se mancano, GAS le aggiunge in coda
 all'intestazione durante la migrazione o prima di una scrittura, lasciando
 inalterate le sette colonne e le righe contabili legacy.
+
+Le regole di fatturazione ricorrente sono archiviate in `Abbonamenti_Ricorrenti`;
+le bozze e le conferme di emissione in `Bozze_Fatture_Ricorrenti`. I due fogli
+e `Clienti` vengono creati anche nelle entità già esistenti al caricamento delle
+entità, senza modificare le righe clienti legacy. Il JSON cliente conserva tariffe
+dedicate, sconto percentuale o fisso per unità e note CRM. `runRecurringInvoices`
+registra le bozze maturate; le regole `auto_issue` richiedono la conferma esplicita
+(`confirmAutoIssue: true` oppure `confirmRecurringInvoiceDraft`) prima
+dell’emissione. Le bozze in modalità manuale possono essere emesse esplicitamente
+con `confirmRecurringInvoiceDraft`. Regola e periodo sono salvati sulla fattura per
+impedire duplicati. `getInvoices` accetta `anno: "all"` per la scheda CRM.
+
+`exportInvoiceDocuments` restituisce riepiloghi di fatture, incassi e movimenti
+contabili, oltre ai file PDF/XML già archiviati su Drive. L’export è paginato
+(massimo 10 fatture per richiesta e 1 MB per file); file mancanti o non leggibili
+sono segnalati per singolo documento e la risposta include i dati fattura per la
+generazione lato client dei documenti non archiviati.
 
 Il PDF generato è un documento di cortesia e non è una fattura elettronica XML
 trasmessa al Sistema di Interscambio (SDI). Prima di usarlo per adempimenti

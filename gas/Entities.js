@@ -10,6 +10,23 @@ const ENTITY_INDEX_HEADERS_ = [
   'Struttura_Spreadsheet_ID',
   'Movimenti_Spreadsheet_ID'
 ];
+const ENTITY_ACCOUNTING_SHEETS_ = [
+  { name: 'Cespiti_Ammortamenti', headers: ['ID', 'Stato', 'Data_Aggiornamento', 'Dettaglio_JSON'] },
+  { name: 'Ratei_Risconti', headers: ['ID', 'Stato', 'Data_Aggiornamento', 'Dettaglio_JSON'] },
+  { name: 'Riconciliazioni_Bancarie', headers: ['ID', 'Stato', 'Data_Aggiornamento', 'Dettaglio_JSON'] },
+  {
+    name: 'Audit_Log',
+    headers: ['ID', 'Timestamp', 'Azione', 'Target_ID', 'Sintesi_Modifiche', 'Utente', 'Dettaglio_JSON']
+  },
+  {
+    name: 'Lock_Date',
+    headers: ['ID', 'Locked_Until_Date', 'Locked_Periods_JSON', 'Locked_Years_JSON', 'Aggiornato_il', 'Aggiornato_da']
+  },
+  {
+    name: 'Chiusure_Esercizio',
+    headers: ['ID', 'Esercizio', 'Stato', 'Data_Aggiornamento', 'Dettaglio_JSON']
+  }
+];
 const ENTITY_STRUCTURE_SHEETS_ = [
   { name: 'Anagrafica', headers: ['Codice_Fiscale', 'Partita_IVA', 'Regime'] },
   { name: 'Impostazioni', headers: ['Campo', 'Valore'] },
@@ -19,6 +36,14 @@ const ENTITY_STRUCTURE_SHEETS_ = [
     headers: ['ID', 'Anno', 'Numero', 'Data', 'Cliente', 'Totale', 'Stato', 'Dettaglio JSON']
   },
   { name: 'Clienti', headers: ['ID', 'Dettaglio JSON'] },
+  {
+    name: 'Abbonamenti_Ricorrenti',
+    headers: ['ID', 'Cliente_ID', 'Stato', 'Dettaglio JSON']
+  },
+  {
+    name: 'Bozze_Fatture_Ricorrenti',
+    headers: ['ID', 'Cliente_ID', 'Regola_ID', 'Periodo', 'Stato', 'Dettaglio JSON']
+  },
   { name: 'Fornitori', headers: ['ID', 'Dettaglio JSON'] },
   {
     name: 'Collaboratori',
@@ -37,7 +62,7 @@ const ENTITY_STRUCTURE_SHEETS_ = [
       'Dettaglio JSON'
     ]
   },
-];
+].concat(ENTITY_ACCOUNTING_SHEETS_);
 const ENTITY_MIGRATED_AUXILIARY_SHEETS_ = [
   {
     name: 'NoteCredito',
@@ -234,19 +259,59 @@ function getEntities() {
       row[0], row[1], row[2], row[3], row[4], row[5]
     ));
 
-  entities.filter(entity => entity.tipologia === 'Azienda').forEach(entity => {
+  entities.forEach(entity => {
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
       const spreadsheet = SpreadsheetApp.openById(entity.structureSpreadsheetId);
-      if (seedBusinessChartOfAccounts_(spreadsheet)) SpreadsheetApp.flush();
-      ensurePayrollSheets_(spreadsheet);
+      ensureEntityBillingSheets_(spreadsheet);
+      ensureEntityAccountingSheets_(spreadsheet);
+      if (entity.tipologia === 'Azienda') {
+        if (seedBusinessChartOfAccounts_(spreadsheet)) SpreadsheetApp.flush();
+        ensurePayrollSheets_(spreadsheet);
+      }
       SpreadsheetApp.flush();
     } finally {
       lock.releaseLock();
     }
   });
   return entities;
+}
+
+function ensureEntityBillingSheets_(spreadsheet) {
+  [
+    { name: 'Clienti', headers: ['ID', 'Dettaglio JSON'] },
+    {
+      name: 'Abbonamenti_Ricorrenti',
+      headers: ['ID', 'Cliente_ID', 'Stato', 'Dettaglio JSON']
+    },
+    {
+      name: 'Bozze_Fatture_Ricorrenti',
+      headers: ['ID', 'Cliente_ID', 'Regola_ID', 'Periodo', 'Stato', 'Dettaglio JSON']
+    }
+  ].forEach(schema => {
+    let sheet = spreadsheet.getSheetByName(schema.name);
+    if (!sheet) sheet = spreadsheet.insertSheet(schema.name);
+    if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, schema.headers.length)
+        .setValues([schema.headers])
+        .setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+  });
+}
+
+function ensureEntityAccountingSheets_(spreadsheet) {
+  ENTITY_ACCOUNTING_SHEETS_.forEach(schema => {
+    let sheet = spreadsheet.getSheetByName(schema.name);
+    if (!sheet) sheet = spreadsheet.insertSheet(schema.name);
+    if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, schema.headers.length)
+        .setValues([schema.headers])
+        .setFontWeight('bold');
+      sheet.setFrozenRows(1);
+    }
+  });
 }
 
 function linkPrivateEntityToMasterMovements() {

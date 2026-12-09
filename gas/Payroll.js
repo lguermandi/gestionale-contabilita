@@ -30,7 +30,8 @@ function sanitizePayrollText_(value, maxLength) {
 }
 
 function getPayrollWorkers_(token, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.read_all');
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   if (!spreadsheet) throw new Error('Entità contabile non disponibile.');
   const sheets = ensurePayrollSheets_(spreadsheet);
@@ -47,7 +48,8 @@ function getPayrollWorkers_(token, spreadsheetId) {
 }
 
 function savePayrollWorker_(token, source, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
     throw new Error('Anagrafica collaboratore non valida.');
   }
@@ -113,7 +115,8 @@ function validatePayrollYearMonth_(year, month) {
 }
 
 function getPayrollAttendance_(token, year, month, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.read_all');
   const period = validatePayrollYearMonth_(year, month);
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   if (!spreadsheet) return [];
@@ -127,7 +130,8 @@ function getPayrollAttendance_(token, year, month, spreadsheetId) {
 }
 
 function savePayrollAttendance_(token, source, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
     throw new Error('Presenze non valide.');
   }
@@ -166,17 +170,44 @@ function savePayrollAttendance_(token, source, spreadsheetId) {
 }
 
 function getPayslips_(token, year, month, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  const membership = requirePayrollReadPermission_(session, spreadsheetId);
   const period = validatePayrollYearMonth_(year, month);
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   if (!spreadsheet) return [];
   const sheet = ensurePayrollSheets_(spreadsheet).payslips;
   if (sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, 18).getValues()
+  const payslips = sheet.getRange(2, 1, sheet.getLastRow() - 1, 18).getValues()
     .filter(row => Number(row[2]) === period.year && Number(row[3]) === period.month)
     .map(row => {
       try { return JSON.parse(String(row[17] || '{}')); } catch (error) { return null; }
     }).filter(item => item);
+  if (membership.permissions['payroll.read_all'] === true) return payslips;
+
+  const taxCode = normalizeTaxCode_(session.user.taxCode);
+  if (!taxCode) return [];
+  const workers = ensurePayrollSheets_(spreadsheet).workers;
+  return filterSelfServicePayslips_(payslips, workers, taxCode);
+}
+
+function filterSelfServicePayslips_(payslips, workersSheet, taxCode) {
+  if (!taxCode || workersSheet.getLastRow() < 2) return [];
+  const allowedWorkerIds = new Set(
+    workersSheet.getRange(2, 1, workersSheet.getLastRow() - 1, 7).getValues()
+      .filter(row => {
+        try {
+          const worker = JSON.parse(String(row[6] || '{}'));
+          return normalizeTaxCode_(worker.codiceFiscale || row[3]) === taxCode;
+        } catch (error) {
+          return false;
+        }
+      })
+      .map(row => String(row[0] || ''))
+      .filter(Boolean)
+  );
+  return payslips.filter(payslip => allowedWorkerIds.has(
+    String(payslip.workerId || payslip.collaboratoreId || '')
+  ));
 }
 
 function normalizePayslip_(source) {
@@ -206,7 +237,8 @@ function normalizePayslip_(source) {
 }
 
 function savePayslip_(token, source, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   const payslip = normalizePayslip_(source);
   const spreadsheet = getSpreadsheetForSession_(token, spreadsheetId);
   if (!spreadsheet) throw new Error('Entità contabile non disponibile.');
@@ -275,7 +307,8 @@ function sanitizePayslipFileName_(value) {
 }
 
 function savePayslipPdf_(token, payslipSource, pdfBase64, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   if (!spreadsheetId) throw new Error('Seleziona un’entità prima di salvare il cedolino.');
   if (typeof pdfBase64 !== 'string' || pdfBase64.length < 100 || pdfBase64.length > 15000000) {
     throw new Error('PDF del cedolino non valido.');
@@ -315,7 +348,8 @@ function savePayslipPdf_(token, payslipSource, pdfBase64, spreadsheetId) {
 }
 
 function savePayrollAccountingPdf_(token, year, month, pdfBase64, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   if (!spreadsheetId) throw new Error('Seleziona un’entità prima di salvare il prospetto contabile.');
   const period = validatePayrollYearMonth_(year, month);
   if (typeof pdfBase64 !== 'string' || pdfBase64.length < 100 || pdfBase64.length > 15000000) {
@@ -336,7 +370,8 @@ function savePayrollAccountingPdf_(token, year, month, pdfBase64, spreadsheetId)
 }
 
 function sendPayslipEmail_(token, payslipSource, pdfBase64, spreadsheetId) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requirePayrollPermission_(session, spreadsheetId, 'payroll.write');
   if (!spreadsheetId) throw new Error('Seleziona un’entità prima di inviare il cedolino.');
   const payslip = normalizePayslip_(payslipSource);
   const email = sanitizePayrollText_(payslip.email, 254);
@@ -359,4 +394,28 @@ function sendPayslipEmail_(token, payslipSource, pdfBase64, spreadsheetId) {
     attachments: [blob]
   });
   return { sent: true, email: email };
+}
+
+function requirePayrollPermission_(session, spreadsheetId, permissionKey) {
+  if (!spreadsheetId) {
+    if (session.user.legacyOwner) return null;
+    throw new Error(AUTH_PERMISSION_DENIED_);
+  }
+  const entity = getEntityRecordBySpreadsheetId_(spreadsheetId);
+  return requirePermission(session, entity.id, permissionKey);
+}
+
+function requirePayrollReadPermission_(session, spreadsheetId) {
+  if (!spreadsheetId) {
+    if (session.user.legacyOwner) {
+      return { permissions: { 'payroll.read_all': true } };
+    }
+    throw new Error(AUTH_PERMISSION_DENIED_);
+  }
+  const entity = getEntityRecordBySpreadsheetId_(spreadsheetId);
+  const membership = getEntityMembership_(session.user.userId, entity.id);
+  if (membership && membership.permissions['payroll.read_all'] === true) {
+    return requirePermission(session, entity.id, 'payroll.read_all');
+  }
+  return requirePermission(session, entity.id, 'payroll.read_self');
 }

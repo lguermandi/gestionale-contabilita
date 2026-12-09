@@ -6,6 +6,7 @@ import {
   type AccountingEntity,
   type NewAccountingEntity,
 } from '../api/ledgerApi'
+import { useGasSessionStore } from './gasSessionStore'
 
 interface EntityState {
   entities: AccountingEntity[]
@@ -27,11 +28,20 @@ export const useEntityStore = create<EntityState>()(
       activeSpreadsheetId: null,
       loading: false,
       error: null,
-      clearEntities: () => set({ entities: [], activeSpreadsheetId: null, loading: false, error: null }),
+      clearEntities: () => {
+        set({ entities: [], activeEntityId: null, activeSpreadsheetId: null, loading: false, error: null })
+        useGasSessionStore.getState().setEntityPermissions({})
+      },
       loadEntities: async (token) => {
         set({ loading: true, error: null })
+        useGasSessionStore.getState().setEntityPermissions({})
         try {
           const entities = await fetchEntities(token)
+          useGasSessionStore.getState().setEntityPermissions(Object.fromEntries(
+            entities.flatMap((entity) => entity.permissions
+              ? [[entity.id, entity.permissions] as const]
+              : []),
+          ))
           const preferredId = get().activeEntityId
           const activeEntity = entities.find((entity) => entity.id === preferredId) ?? entities[0] ?? null
           set({
@@ -50,13 +60,15 @@ export const useEntityStore = create<EntityState>()(
         set({ error: null })
         try {
           const created = await createAccountingEntity(token, data)
+          const refreshedEntities = await fetchEntities(token)
+          useGasSessionStore.getState().setEntityPermissions(Object.fromEntries(
+            refreshedEntities.flatMap((entity) => entity.permissions
+              ? [[entity.id, entity.permissions] as const]
+              : []),
+          ))
+          const refreshed = refreshedEntities.find((item) => item.id === created.id)
           const entity: AccountingEntity = {
-            id: created.id,
-            nomeEntita: created.nomeEntita,
-            tipologia: created.tipologia,
-            folderId: created.folderId,
-            structureSpreadsheetId: created.structureSpreadsheetId,
-            spreadsheetId: created.spreadsheetId,
+            ...(refreshed ?? created),
           }
           set((state) => ({
             entities: [...state.entities.filter((item) => item.id !== entity.id), entity],

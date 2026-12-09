@@ -3,8 +3,9 @@ import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 're
 import { Capacitor } from '@capacitor/core'
 import { BrowserRouter, HashRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { buildAccountingReportsForYear } from './domain/accounting'
+import type { PermissionKey } from './domain/permissions'
 import { OfflineSyncController } from './offline/OfflineSyncController'
-import { getCompanyProfile, getWorkspaceSetupStatus, initializeWorkspace, loginToGas, logoutFromGas, saveCompanyProfile } from './api/ledgerApi'
+import { getCompanyProfile, getWorkspaceSetupStatus, initializeWorkspace, logoutFromGas, saveCompanyProfile, type GasLoginResponse } from './api/ledgerApi'
 import {
   chooseGoogleDriveDestination,
   createWorkspaceDriveFolder,
@@ -13,17 +14,29 @@ import {
   type CreatedDriveFolder,
   type GoogleDriveDestination,
 } from './api/googleDrivePicker'
+import { AuthPage } from './features/auth/AuthPage'
 import { useGasSessionStore } from './stores/gasSessionStore'
 import { useEntityStore } from './stores/entityStore'
 import { useLedgerStore } from './stores/ledgerStore'
 import { useOfflineSyncStore } from './stores/offlineSyncStore'
 import { defaultCompanyProfile, hasCustomCompanyProfile, useProfileStore } from './stores/profileStore'
 
-const navigation = [
-  { label: 'Dashboard', to: '/' },
-  { label: 'Partita doppia', to: '/partita-doppia' },
-  { label: 'Bilancio', to: '/bilancio' },
-  { label: 'Impostazioni', to: '/impostazioni' },
+const navigation: Array<{
+  label: string
+  to: string
+  permissions: PermissionKey[]
+  profile?: 'private' | 'business'
+}> = [
+  { label: 'Dashboard', to: '/', permissions: ['dashboard.view'] },
+  { label: 'Partita doppia', to: '/partita-doppia', permissions: ['ledger.write'] },
+  { label: 'Bilancio', to: '/bilancio', permissions: ['reports.read', 'reports.export'] },
+  { label: 'Contabilità e controlli', to: '/controllo', permissions: ['ledger.read', 'ledger.write', 'ledger.lock_close'] },
+  { label: 'Fatturazione', to: '/fatturazione', permissions: ['invoicing.read', 'invoicing.write'], profile: 'business' },
+  { label: 'Spese', to: '/spese', permissions: ['expenses.read', 'expenses.write'], profile: 'business' },
+  { label: 'Paghe e collaboratori', to: '/paghe', permissions: ['payroll.read_all', 'payroll.write'], profile: 'business' },
+  { label: 'Tasse e scadenze', to: '/tasse', permissions: ['tax.read', 'tax.write'] },
+  { label: 'Analisi storiche', to: '/analisi', permissions: ['analysis.read'], profile: 'private' },
+  { label: 'Impostazioni', to: '/impostazioni', permissions: ['settings.entity_write', 'settings.users_manage'] },
 ]
 
 const DashboardPage = lazy(() => import('./features/dashboard/DashboardPage').then((module) => ({ default: module.DashboardPage })))
@@ -51,29 +64,40 @@ function PrivateOnly({ children }: { children: ReactNode }) {
   return activeEntity?.tipologia !== 'Azienda' ? <>{children}</> : <Navigate to="/" replace />
 }
 
-function GasSessionControl() {
+function PermissionOnly({
+  children,
+  permissions,
+  fallbackPath,
+  allowWithoutEntity = false,
+}: {
+  children: ReactNode
+  permissions: PermissionKey[]
+  fallbackPath: string
+  allowWithoutEntity?: boolean
+}) {
+  const activeEntityId = useEntityStore((state) => state.activeEntityId)
+  const entitiesLoading = useEntityStore((state) => state.loading)
+  const activeEntity = useEntityStore((state) => state.entities.find((entity) => entity.id === activeEntityId))
+  const storedPermissions = useGasSessionStore((state) => state.permissionsByEntity[activeEntityId || ''])
   const token = useGasSessionStore((state) => state.token)
-  const setToken = useGasSessionStore((state) => state.setToken)
+
+  if (token && entitiesLoading) {
+    return <p className="mx-auto max-w-6xl px-5 py-8 text-sm text-stone-500 md:px-8" role="status">Caricamento autorizzazioni…</p>
+  }
+  if (!activeEntity) return allowWithoutEntity ? <>{children}</> : <Navigate to={fallbackPath} replace />
+
+  const effectivePermissions = activeEntity.permissions || storedPermissions
+  return permissions.some((permission) => effectivePermissions?.[permission] === true)
+    ? <>{children}</>
+    : <Navigate to={fallbackPath} replace />
+}
+
+function SessionControl() {
+  const token = useGasSessionStore((state) => state.token)
+  const user = useGasSessionStore((state) => state.user)
   const clearToken = useGasSessionStore((state) => state.clearToken)
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setSubmitting(true)
-    setError('')
-    try {
-      const session = await loginToGas(username, password)
-      setToken(session.token)
-      setPassword('')
-    } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : 'Accesso a GAS non riuscito.')
-    } finally {
-      setSubmitting(false)
-    }
-  }
 
   async function handleLogout() {
     if (!token) return
@@ -91,31 +115,19 @@ function GasSessionControl() {
 
   if (token) {
     return (
-      <div>
+      <div className="flex items-center gap-3">
+        <span className="hidden max-w-48 truncate text-sm text-stone-600 sm:inline" title={user?.fullName || user?.email || undefined}>
+          {user?.fullName || user?.email || 'Account'}
+        </span>
         <button type="button" disabled={submitting} className="text-sm font-medium text-emerald-900 underline disabled:opacity-50" onClick={() => void handleLogout()}>
-          {submitting ? 'Uscita…' : 'Esci da GAS'}
+          {submitting ? 'Uscita…' : 'Esci'}
         </button>
         {error && <p className="mt-1 text-xs text-rose-700" role="alert">{error}</p>}
       </div>
     )
   }
 
-  return (
-    <details className="relative w-full basis-full md:w-auto md:basis-auto">
-      <summary className="min-h-10 cursor-pointer list-none border border-stone-300 px-3 py-2 text-sm text-stone-700 hover:bg-stone-50">Accedi</summary>
-      <form onSubmit={handleSubmit} className="absolute left-0 right-auto z-10 mt-2 grid w-72 max-w-[calc(100vw-2rem)] gap-3 border border-stone-200 bg-white p-4 shadow-lg md:left-auto md:right-0">
-        <p className="text-sm font-medium text-stone-900">Sessione Google Apps Script</p>
-        <label className="text-xs text-stone-600">Utente
-          <input autoComplete="username" className="mt-1 min-h-10 w-full border border-stone-300 px-3 text-sm text-stone-900" value={username} onChange={(event) => setUsername(event.target.value)} required />
-        </label>
-        <label className="text-xs text-stone-600">Password
-          <input type="password" autoComplete="current-password" className="mt-1 min-h-10 w-full border border-stone-300 px-3 text-sm text-stone-900" value={password} onChange={(event) => setPassword(event.target.value)} required />
-        </label>
-        {error && <p className="text-xs text-rose-700" role="alert">{error}</p>}
-        <button type="submit" disabled={submitting} className="min-h-10 bg-emerald-800 px-3 text-sm font-medium text-white disabled:opacity-50">{submitting ? 'Accesso…' : 'Accedi'}</button>
-      </form>
-    </details>
-  )
+  return null
 }
 
 function WorkspaceSetupGate({ onReady }: { onReady: () => void }) {
@@ -363,6 +375,7 @@ function AppShell() {
   const pending = useOfflineSyncStore((state) => state.pending)
   const token = useGasSessionStore((state) => state.token)
   const clearToken = useGasSessionStore((state) => state.clearToken)
+  const permissionsByEntity = useGasSessionStore((state) => state.permissionsByEntity)
   const setCompanyProfileForSpreadsheet = useProfileStore((state) => state.setCompanyProfileForSpreadsheet)
   const setCompanyProfileStatus = useProfileStore((state) => state.setCompanyProfileStatus)
   const [profileRetryCount, setProfileRetryCount] = useState(0)
@@ -371,9 +384,14 @@ function AppShell() {
     [historyTransactions, transactions, year],
   )
   const years = Array.from({ length: 10 }, (_, index) => new Date().getFullYear() + 1 - index)
-  const visibleNavigation = activeProfile === 'business'
-    ? [...navigation.slice(0, 3), { label: 'Contabilità e controlli', to: '/controllo' }, { label: 'Fatturazione', to: '/fatturazione' }, { label: 'Spese', to: '/spese' }, { label: 'Paghe e collaboratori', to: '/paghe' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
-    : [...navigation.slice(0, 3), { label: 'Contabilità e controlli', to: '/controllo' }, { label: 'Analisi storiche', to: '/analisi' }, { label: 'Tasse e scadenze', to: '/tasse' }, navigation[3]]
+  const effectivePermissions = activeEntity?.permissions || permissionsByEntity[activeEntityId || '']
+  const visibleNavigation = navigation
+    .filter((item) => (!item.profile || item.profile === activeProfile)
+      && (!activeEntity
+        ? item.to === '/impostazioni'
+        : item.permissions.some((permission) => effectivePermissions?.[permission] === true)))
+    .map(({ label, to }) => ({ label, to }))
+  const fallbackPath = visibleNavigation[0]?.to ?? '/access-denied'
 
   useEffect(() => {
     if (token) void loadEntities(token)
@@ -473,25 +491,26 @@ function AppShell() {
               ))}
             </select>
           </label>
-          <GasSessionControl />
+          <SessionControl />
         </header>
 
         <WorkspaceSetupGate onReady={() => void refresh(year, token, activeProfile, activeSpreadsheetId)} />
 
         <Suspense fallback={<div className="mx-auto w-full max-w-6xl px-5 py-10 text-sm text-stone-500 md:px-8">Caricamento vista…</div>}>
           <Routes>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/partita-doppia" element={activeSpreadsheetId
+            <Route path="/" element={<PermissionOnly permissions={['dashboard.view']} fallbackPath={fallbackPath}><DashboardPage /></PermissionOnly>} />
+            <Route path="/partita-doppia" element={<PermissionOnly permissions={['ledger.write']} fallbackPath={fallbackPath}>{activeSpreadsheetId
               ? <TransactionForm key={`${activeSpreadsheetId}-${year}`} year={year} entity={activeProfile} spreadsheetId={activeSpreadsheetId} accounts={reports.conti} managements={reports.gestioni} onSaved={() => void refresh(year, token, activeProfile, activeSpreadsheetId)} />
-              : <p className="mx-auto max-w-6xl px-5 py-8 text-sm text-stone-600 md:px-8">Accedi a GAS e crea o seleziona un’entità dalle Impostazioni.</p>} />
-            <Route path="/bilancio" element={<ReportsPage />} />
-            <Route path="/controllo" element={<AccountingControlPage year={year} />} />
-            <Route path="/analisi" element={<PrivateOnly><HistoricalAnalysisPage /></PrivateOnly>} />
-            <Route path="/fatturazione" element={<BusinessOnly><InvoicesPage key={year} year={year} /></BusinessOnly>} />
-            <Route path="/spese" element={<BusinessOnly><ExpensesPage key={year} year={year} /></BusinessOnly>} />
-            <Route path="/paghe" element={<BusinessOnly><PayrollPage key={year} year={year} /></BusinessOnly>} />
-            <Route path="/tasse" element={<TaxPage />} />
-            <Route path="/impostazioni" element={<CompanySettingsPage onRetryProfileLoad={() => setProfileRetryCount((count) => count + 1)} />} />
+              : <p className="mx-auto max-w-6xl px-5 py-8 text-sm text-stone-600 md:px-8">Crea o seleziona un’entità dalle Impostazioni.</p>}</PermissionOnly>} />
+            <Route path="/bilancio" element={<PermissionOnly permissions={['reports.read', 'reports.export']} fallbackPath={fallbackPath}><ReportsPage /></PermissionOnly>} />
+            <Route path="/controllo" element={<PermissionOnly permissions={['ledger.read', 'ledger.write', 'ledger.lock_close']} fallbackPath={fallbackPath}><AccountingControlPage year={year} /></PermissionOnly>} />
+            <Route path="/analisi" element={<PermissionOnly permissions={['analysis.read']} fallbackPath={fallbackPath}><PrivateOnly><HistoricalAnalysisPage /></PrivateOnly></PermissionOnly>} />
+            <Route path="/fatturazione" element={<PermissionOnly permissions={['invoicing.read', 'invoicing.write']} fallbackPath={fallbackPath}><BusinessOnly><InvoicesPage key={year} year={year} /></BusinessOnly></PermissionOnly>} />
+            <Route path="/spese" element={<PermissionOnly permissions={['expenses.read', 'expenses.write']} fallbackPath={fallbackPath}><BusinessOnly><ExpensesPage key={year} year={year} /></BusinessOnly></PermissionOnly>} />
+            <Route path="/paghe" element={<PermissionOnly permissions={['payroll.read_all', 'payroll.write']} fallbackPath={fallbackPath}><BusinessOnly><PayrollPage key={year} year={year} /></BusinessOnly></PermissionOnly>} />
+            <Route path="/tasse" element={<PermissionOnly permissions={['tax.read', 'tax.write']} fallbackPath={fallbackPath}><TaxPage /></PermissionOnly>} />
+            <Route path="/impostazioni" element={<PermissionOnly permissions={['settings.entity_write', 'settings.users_manage']} fallbackPath={fallbackPath} allowWithoutEntity><CompanySettingsPage onRetryProfileLoad={() => setProfileRetryCount((count) => count + 1)} /></PermissionOnly>} />
+            <Route path="/access-denied" element={<p className="mx-auto max-w-6xl px-5 py-8 text-sm text-stone-600 md:px-8" role="alert">Non hai permessi per accedere alle sezioni disponibili per questa entità.</p>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
@@ -500,11 +519,22 @@ function AppShell() {
   )
 }
 
+function AppGate() {
+  const token = useGasSessionStore((state) => state.token)
+  const setSession = useGasSessionStore((state) => state.setSession)
+  const isPublicQuotePortal = new URLSearchParams(window.location.search).has('portal')
+
+  if (!token && !isPublicQuotePortal) {
+    return <AuthPage onAuthenticated={(session: GasLoginResponse) => setSession(session.token, session.user)} />
+  }
+  return <AppShell />
+}
+
 function App() {
   return Capacitor.isNativePlatform() ? (
-    <HashRouter><AppShell /></HashRouter>
+    <HashRouter><AppGate /></HashRouter>
   ) : (
-    <BrowserRouter basename={import.meta.env.BASE_URL}><AppShell /></BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}><AppGate /></BrowserRouter>
   )
 }
 

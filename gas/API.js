@@ -10,20 +10,23 @@ function doPost(event) {
   try {
     const payload = JSON.parse(event.postData.contents || '{}');
     action = payload.action;
+    authorizeApiAction_(payload);
     let data;
 
     if (payload.action === 'login') {
-      data = login(payload.username, payload.password);
+      data = login(payload.identifier || payload.username, payload.password);
+    } else if (payload.action === 'requestPasswordReset') {
+      data = requestPasswordReset(payload);
+    } else if (payload.action === 'confirmPasswordReset') {
+      data = confirmPasswordReset(payload);
     } else if (payload.action === 'getWorkspaceSetupStatus') {
       data = getWorkspaceSetupStatus_(payload.token);
     } else if (payload.action === 'initializeWorkspace') {
       data = initializeWorkspace_(payload.token, payload.workspaceFolder);
     } else if (payload.action === 'getEntities') {
-      requireSession_(payload.token);
-      data = getEntities();
+      data = getEntities(payload.token);
     } else if (payload.action === 'createNewEntity') {
-      requireSession_(payload.token);
-      data = createNewEntity(payload.datiEntita);
+      data = createNewEntity(payload.datiEntita, payload.token);
     } else if (payload.action === 'getCompanyProfile') {
       data = getCompanyProfile_(payload.token, payload.spreadsheetId);
     } else if (payload.action === 'saveCompanyProfile') {
@@ -135,6 +138,107 @@ function doPost(event) {
     const status = message === 'SESSION_EXPIRED' || action === 'login' ? 401 : 400;
     return jsonResponse_({ status: status, error: message });
   }
+}
+
+const API_ACTION_PERMISSIONS_ = {
+  getTransactions: 'ledger.read',
+  getTransactionHistory: 'ledger.read',
+  getChartOfAccounts: 'ledger.read',
+  appendTransaction: 'ledger.write',
+  updateTransaction: 'ledger.write',
+  deleteTransaction: 'ledger.delete',
+  getAccountingModuleRecords: 'ledger.read',
+  saveAccountingModuleRecord: 'ledger.write',
+  deleteAccountingModuleRecord: 'ledger.delete',
+  getAccountingLockConfig: 'ledger.read',
+  saveAccountingLockConfig: 'ledger.lock_close',
+  getAccountingClosureRecords: 'ledger.read',
+  saveAccountingClosureRecord: 'ledger.lock_close',
+  getAccountingAuditLog: 'ledger.read',
+  getInvoices: 'invoicing.read',
+  registerDocumentPayment: 'invoicing.write',
+  getCustomers: 'invoicing.read',
+  saveCustomer: 'invoicing.write',
+  getRecurringInvoiceRules: 'invoicing.read',
+  saveRecurringInvoiceRule: 'invoicing.write',
+  deleteRecurringInvoiceRule: 'invoicing.issue_delete',
+  getDueRecurringInvoices: 'invoicing.read',
+  runRecurringInvoices: 'invoicing.issue_delete',
+  getRecurringInvoiceDrafts: 'invoicing.read',
+  deleteRecurringInvoiceDraft: 'invoicing.issue_delete',
+  confirmRecurringInvoiceDraft: 'invoicing.issue_delete',
+  getCreditNotes: 'invoicing.read',
+  issueCreditNote: 'invoicing.issue_delete',
+  getSuppliers: 'invoicing.read',
+  saveSupplier: 'invoicing.write',
+  getExpenses: 'expenses.read',
+  issueExpense: 'expenses.write',
+  issueInvoice: 'invoicing.issue_delete',
+  archiveInvoice: 'invoicing.issue_delete',
+  exportInvoiceDocuments: 'invoicing.read',
+  getPayrollWorkers: 'payroll.read_all',
+  savePayrollWorker: 'payroll.write',
+  getPayrollAttendance: 'payroll.read_all',
+  savePayrollAttendance: 'payroll.write',
+  savePayslip: 'payroll.write',
+  savePayslipPdf: 'payroll.write',
+  savePayrollAccountingPdf: 'payroll.write',
+  sendPayslipEmail: 'payroll.write',
+  getTaxNotificationSettings: 'tax.read',
+  saveTaxNotificationSettings: 'tax.write',
+  sendTaxNotificationTest: 'tax.write',
+  saveCompanyProfile: 'settings.entity_write'
+};
+
+function authorizeApiAction_(payload) {
+  if (payload.action === 'getCompanyProfile') {
+    const session = requireSession_(payload.token);
+    if (!payload.spreadsheetId) {
+      if (session.user.legacyOwner) return;
+      throw new Error(AUTH_PERMISSION_DENIED_);
+    }
+    const entity = getEntityRecordBySpreadsheetId_(payload.spreadsheetId);
+    requireAnyEntityPermissionForEntity_(session, entity.id, [
+      'ledger.read',
+      'reports.read',
+      'invoicing.read',
+      'expenses.read',
+      'payroll.read_all',
+      'tax.read',
+      'settings.entity_write'
+    ]);
+    return;
+  }
+  if (payload.action === 'createNewEntity') {
+    const session = requireSession_(payload.token);
+    requireAnyEntityPermission_(session, 'settings.entity_write');
+    return;
+  }
+  if (payload.action === 'getPayslips') {
+    const session = requireSession_(payload.token);
+    if (!payload.spreadsheetId) {
+      if (session.user.legacyOwner) return;
+      throw new Error(AUTH_PERMISSION_DENIED_);
+    }
+    const entity = getEntityRecordBySpreadsheetId_(payload.spreadsheetId);
+    const membership = getEntityMembership_(session.user.userId, entity.id);
+    if (membership && membership.permissions['payroll.read_all'] === true) {
+      requirePermission(session, entity.id, 'payroll.read_all');
+    } else {
+      requirePermission(session, entity.id, 'payroll.read_self');
+    }
+    return;
+  }
+
+  const permissionKey = API_ACTION_PERMISSIONS_[payload.action];
+  if (!permissionKey) return;
+  const session = requireSession_(payload.token);
+  if (!payload.spreadsheetId) {
+    if (session.user.legacyOwner) return;
+    throw new Error(AUTH_PERMISSION_DENIED_);
+  }
+  const entity = getEntityRecordBySpreadsheetId_(payload.spreadsheetId);
+  requirePermission(session, entity.id, permissionKey);
 }
 
 const COMPANY_PROFILE_FIELDS_ = [
@@ -1508,6 +1612,9 @@ function getSpreadsheetForSession_(token, spreadsheetId) {
   const session = requireSession_(token);
   if (spreadsheetId) {
     const entity = getEntityRecordBySpreadsheetId_(spreadsheetId);
+    if (!getEntityMembership_(session.user.userId, entity.id)) {
+      throw new Error(AUTH_PERMISSION_DENIED_);
+    }
     return SpreadsheetApp.openById(entity.structureSpreadsheetId);
   }
   if (!session.user.workspaceReady || !session.user.spreadsheetId) {
@@ -1520,6 +1627,9 @@ function getMovementSpreadsheetForSession_(token, spreadsheetId) {
   const session = requireSession_(token);
   if (spreadsheetId) {
     const entity = getEntityRecordBySpreadsheetId_(spreadsheetId);
+    if (!getEntityMembership_(session.user.userId, entity.id)) {
+      throw new Error(AUTH_PERMISSION_DENIED_);
+    }
     return SpreadsheetApp.openById(entity.movementsSpreadsheetId);
   }
   if (!session.user.workspaceReady || !session.user.spreadsheetId) {
@@ -2165,7 +2275,8 @@ function include_(filename) {
 }
 
 function getDashboardData(token, anno) {
-  requireSession_(token);
+  const session = requireSession_(token);
+  requireAnyEntityPermission_(session, 'dashboard.view');
 
   const year = String(anno || '');
   if (!/^\d{4}$/.test(year)) {

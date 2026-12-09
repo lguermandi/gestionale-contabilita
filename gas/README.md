@@ -11,10 +11,19 @@ al progetto.
 2. Per ogni account autorizzato, in **Impostazioni progetto → Proprietà script**, aggiungi temporaneamente:
    - `APP_SETUP_USERNAME`: il nome utente scelto.
    - `APP_SETUP_PASSWORD`: una password nuova di almeno 12 caratteri.
-3. Nell'editor Apps Script esegui `configureCredentials_`. La funzione crea o aggiorna solo l'account indicato, salva la password come hash PBKDF2 con salt e rimuove le due proprietà temporanee. Ripeti i passaggi 2-3 per ogni nuovo account provisionato dall'amministratore. Non inviare né salvare le password nel repository.
+3. Nell'editor Apps Script esegui `configureCredentials_`. La funzione crea o aggiorna solo l'account indicato e rimuove le due proprietà temporanee. Al primo accesso, le credenziali legacy vengono migrate nel foglio master e la password viene derivata con un salt univoco e HMAC-SHA256 iterato. Ripeti i passaggi 2-3 per ogni account legacy provisionato. Non inviare né salvare le password nel repository.
 4. In **Impostazioni progetto → Proprietà script**, imposta `APP_GAS_OWNER_EMAIL` con l'indirizzo Google dell'account che esegue il deployment come proprietario; poi esegui `authorizeSpreadsheet_` e autorizza l'accesso a Drive e ai fogli Google. Questa proprietà evita di richiedere lo scope OAuth `userinfo.email`.
 5. Pubblica da **Deploy → New deployment → Web app** con esecuzione come te. L'accesso del deployment può restare anonimo perché i metodi che leggono dati richiedono il login dell'app.
 6. Imposta `VITE_API_BASE_URL` all'URL `/exec` pubblico del deployment.
+
+La migrazione crea nel foglio master i tab `Utenti`, `Utenti_Permessi` e
+`Reset_Password_Tokens` senza modificare il tab `Entita`. Puoi configurare
+`APP_AUTH_PEPPER` (opzionale) come segreto stabile nelle proprietà script: non
+ruotarlo senza un flusso di migrazione delle password. `APP_RESET_PASSWORD_URL`
+può puntare alla pagina web del gestionale per i link di reset; se omessa viene
+usato l'URL del deployment GAS. Il reset invia un token monouso valido 20 minuti
+e le nuove password devono avere almeno 12 caratteri e tre categorie tra
+minuscole, maiuscole, numeri e simboli.
 
 Quando si seleziona il profilo **Azienda**, l'utente sceglie con Google OAuth
 l'account e una cartella padre tramite Google Drive Picker. L'app crea in
@@ -26,27 +35,27 @@ resta in memoria e non viene salvato. I dati iniziali sono vuoti.
 ### Struttura delle entità contabili
 
 `Entities.js` crea una cartella radice `Gestionale Contabilita` sul Drive
-dell'account di esecuzione GAS e un unico spreadsheet `Index_Entita` al suo
-interno. Esegui `initSystem()` dall'editor Apps Script per inizializzare o
-recuperare questi riferimenti. Il foglio `Entita` contiene
+dell'account di esecuzione GAS e uno spreadsheet `Index_Entita` con il foglio
+`Entita` e i tab di autenticazione. Esegui `initSystem_()` dall'editor Apps
+Script per inizializzare o recuperare questi riferimenti. Il foglio `Entita` contiene
 `ID`, `Nome_Entita`, `Tipologia`, `Folder_ID`,
 `Struttura_Spreadsheet_ID` e `Movimenti_Spreadsheet_ID`. Per aggiungere un'entità esegui
-`createNewEntity({nome, tipo, codiceFiscale, partitaIva, regime})`, dove `tipo`
-è `Privato` o `Azienda`. Ogni entità riceve una sottocartella con uno
+`createNewEntity({nome, tipo, codiceFiscale, partitaIva, regime}, token)` tramite
+una sessione autorizzata, dove `tipo` è `Privato` o `Azienda`. Ogni entità riceve una sottocartella con uno
 spreadsheet strutturale `Contabilità - [Nome Entità]` e un database movimenti
 separato. Per la prima entità privata viene riutilizzato il Google Sheet
 esistente chiamato `Master contabile`, se presente e non già associato a
 un'entità; altrimenti viene creato un nuovo spreadsheet dei movimenti. I suoi
 tab contabili sono nominati per anno.
 
-Se l'indice usa lo schema precedente, `initSystem()` e le API che lo leggono
+Se l'indice usa lo schema precedente, `initSystem_()` e le API che lo leggono
 eseguono la migrazione: il vecchio spreadsheet diventa il database movimenti,
 i tab strutturali sono copiati nel nuovo file dedicato e i dati in
 `Movimenti_PD` sono distribuiti nei tab annuali. Le copie strutturali legacy
 vengono rimosse dal database movimenti solo dopo essere state copiate.
 Se un indice è già stato migrato ma il record privato punta al file vuoto
 anziché al `Master contabile` esistente, fai prima una copia di sicurezza, poi
-esegui `linkPrivateEntityToMasterMovements()` dall'editor Apps Script. La
+esegui `linkPrivateEntityToMasterMovements_()` dall'editor Apps Script. La
 funzione richiede una sola entità `Privato`, collega il Master nella colonna
 `Movimenti_Spreadsheet_ID` e lo sposta nella cartella dell'entità.
 
@@ -156,9 +165,15 @@ da un utente ordinario non aggira il blocco.
 Le prove GAS di persistenza, retrocompatibilità e controllo Lock Date si
 eseguono con `node --test gas/AccountingModules.test.cjs`.
 
-Dopo `clasp push`, crea una nuova versione del deployment Web App. L'accesso
-usa le credenziali GAS configurate sopra; il token di sessione resta in memoria
-nel client e scade dopo sei ore.
+Dopo `clasp push`, crea una nuova versione del deployment Web App. Esegui una
+volta `authorizePasswordReset_` dall'editor Apps Script per autorizzare l'invio
+email. L'accesso usa le credenziali GAS configurate sopra; il token di sessione
+scade dopo 30 giorni ed è revocato con **Esci** o dopo il reset della password.
+
+Le azioni `requestPasswordReset` e `confirmPasswordReset` gestiscono il
+ripristino password; la prima risponde sempre con un messaggio neutro per non
+rivelare se l'account esiste. Configura `APP_RESET_PASSWORD_URL` con la pagina
+web che gestirà il token `resetToken`.
 
 Le azioni `getTaxNotificationSettings`, `saveTaxNotificationSettings` e
 `sendTaxNotificationTest` gestiscono i promemoria fiscali tramite
@@ -278,12 +293,18 @@ aggiornato plugin nativi, esegui `npx cap sync android` da `apps/web`.
 - La pagina GAS legacy usa `google.script.run`; React usa le stesse azioni JSON
   POST via `/exec`. Le operazioni contabili richiedono entrambe un token di
   sessione non condiviso nell'URL.
-- Le sessioni scadono dopo sei ore e vengono invalidate con **Esci**.
+- Le sessioni casuali scadono dopo 30 giorni e vengono revocate con **Esci** o
+  al reset della password. Dopo cinque errori consecutivi il login è bloccato
+  per 15 minuti.
 - Le credenziali GAS non sono persistite nel client; il token di sessione resta in memoria.
   Le scritture offline sono invece conservate localmente in IndexedDB fino alla
   sincronizzazione.
-- La password non è inclusa nel codice; viene derivata con PBKDF2-HMAC-SHA256 e
-  60.000 iterazioni.
+- Le password sono salvate come hash HMAC-SHA256 iterato per almeno 60.000
+  iterazioni, con salt casuale univoco per account e pepper script opzionale.
+- Ogni richiesta JSON è autorizzata lato server per entità e permesso; gli
+  utenti legacy vengono migrati come proprietari per mantenere l'accesso
+  esistente. `payroll.read_self` filtra i cedolini sul server tramite CF
+  associato al collaboratore.
 - Le risposte contabili non sono memorizzate nella cache.
 - Il deployment esegue come proprietario: proteggi l'accesso editor al progetto
   Apps Script e al foglio Google.

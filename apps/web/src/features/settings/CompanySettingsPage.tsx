@@ -6,6 +6,7 @@ import { AtecoSelector } from './AtecoSelector'
 import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useEntityStore } from '../../stores/entityStore'
 import { useProfileStore, type CompanyProfile } from '../../stores/profileStore'
+import { useHasPermission } from '../../hooks/useHasPermission'
 
 const inputClass = 'mt-1 min-h-10 w-full border border-stone-300 bg-white px-3 text-sm focus:border-emerald-700 focus:outline-none'
 const identityFields: Array<{ key: keyof Omit<CompanyProfile, 'conti'>; label: string; required?: boolean }> = [
@@ -47,6 +48,7 @@ export function CompanySettingsPage({ onRetryProfileLoad }: { onRetryProfileLoad
   const token = useGasSessionStore((state) => state.token)
   const entities = useEntityStore((state) => state.entities)
   const activeEntityId = useEntityStore((state) => state.activeEntityId)
+  const canWriteEntitySettings = useHasPermission('settings.entity_write') || !activeEntityId
   const activeSpreadsheetId = useEntityStore((state) => state.activeSpreadsheetId)
   const selectEntity = useEntityStore((state) => state.selectEntity)
   const entitiesLoading = useEntityStore((state) => state.loading)
@@ -186,7 +188,7 @@ export function CompanySettingsPage({ onRetryProfileLoad }: { onRetryProfileLoad
           <p className="mt-3 text-sm text-emerald-800" role="status">Impostazioni collegate al file Drive dell’entità selezionata.</p>
         )}
       </section>
-      <section className="mb-6 border border-stone-200 bg-white p-5">
+      {canWriteEntitySettings && <section className="mb-6 border border-stone-200 bg-white p-5">
         <div className="mb-4">
           <h2 className="font-semibold text-stone-900">Crea una nuova entità</h2>
           <p className="mt-1 text-sm text-stone-600">Ogni entità ha cartella, anagrafiche e movimenti separati su Google Drive.</p>
@@ -220,8 +222,8 @@ export function CompanySettingsPage({ onRetryProfileLoad }: { onRetryProfileLoad
         </form>
         {(entityError || entitiesError) && <p className="mt-3 text-sm text-rose-700" role="alert">{entityError || entitiesError}</p>}
         {entityMessage && <p className="mt-3 text-sm text-emerald-800" role="status">{entityMessage}</p>}
-      </section>
-      <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6">
+      </section>}
+      {canWriteEntitySettings ? <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6">
         <section className="border border-stone-200 bg-white p-5">
           <h2 className="font-semibold text-stone-900">Dati fiscali dell’attività</h2>
           <p className="mb-4 mt-1 text-sm text-stone-600">Sono i dati della persona o dell’attività che emette fatture e registra i movimenti.</p>
@@ -427,7 +429,7 @@ export function CompanySettingsPage({ onRetryProfileLoad }: { onRetryProfileLoad
             {savingProfile ? 'Salvataggio…' : 'Salva impostazioni'}
           </button>
         </div>
-      </form>
+      </form> : <p className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Non hai il permesso di modificare le impostazioni di questa entità.</p>}
     </section>
   )
 }

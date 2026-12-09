@@ -92,7 +92,7 @@ function createFixture(options = {}) {
     },
   }
   runInNewContext(scripts, context)
-  context.getEntities = () => [entity]
+  context.getAllEntityRecords_ = () => [entity]
 
   return { context, properties, sentEmails, triggers }
 }

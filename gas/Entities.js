@@ -195,7 +195,7 @@ const BUSINESS_CHART_OF_ACCOUNTS_ = [
   ['4.04.03', 'Utili su cambi', 'Ricavo', 'Finanziaria'],
 ];
 
-function initSystem() {
+function initSystem_() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -211,7 +211,13 @@ function initSystem() {
   }
 }
 
-function createNewEntity(datiEntita) {
+function createNewEntity(datiEntita, token) {
+  const session = requireSession_(token);
+  const membership = requireAnyEntityPermission_(session, 'settings.entity_write');
+  return createNewEntity_(datiEntita, session, membership);
+}
+
+function createNewEntity_(datiEntita, session, permissionSource) {
   const entity = normalizeEntityData_(datiEntita);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -241,25 +247,35 @@ function createNewEntity(datiEntita) {
     ]]);
     SpreadsheetApp.flush();
 
-    return entityRecord_(id, entity.nome, entity.tipologia, folder.getId(),
+    const record = entityRecord_(id, entity.nome, entity.tipologia, folder.getId(),
       structureSpreadsheet.getId(), movementsSpreadsheet.getId());
+    if (session && session.user && session.user.userId) {
+      saveEntityMembership_(
+        session.user.userId,
+        record.id,
+        permissionSource ? permissionSource.rolePreset : 'owner',
+        permissionSource ? permissionSource.permissions : {}
+      );
+    }
+    return record;
   } finally {
     lock.releaseLock();
   }
 }
 
-function getEntities() {
-  const system = getOrCreateEntitySystem_();
-  const lastRow = system.indexSheet.getLastRow();
-  if (lastRow < 2) return [];
+function getEntities(token) {
+  const session = requireSession_(token);
+  const entities = getAllEntityRecords_();
+  ensureLegacyOwnerMemberships_(session, entities);
+  const visibleEntities = entities.map(entity => {
+    const membership = getEntityMembership_(session.user.userId, entity.id);
+    return membership ? Object.assign({}, entity, {
+      rolePreset: membership.rolePreset,
+      permissions: membership.permissions
+    }) : null;
+  }).filter(Boolean);
 
-  const entities = system.indexSheet.getRange(2, 1, lastRow - 1, ENTITY_INDEX_HEADERS_.length)
-    .getValues()
-    .map(row => entityRecord_(
-      row[0], row[1], row[2], row[3], row[4], row[5]
-    ));
-
-  entities.forEach(entity => {
+  visibleEntities.forEach(entity => {
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
@@ -275,7 +291,19 @@ function getEntities() {
       lock.releaseLock();
     }
   });
-  return entities;
+  return visibleEntities;
+}
+
+function getAllEntityRecords_() {
+  const system = getOrCreateEntitySystem_();
+  const lastRow = system.indexSheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  return system.indexSheet.getRange(2, 1, lastRow - 1, ENTITY_INDEX_HEADERS_.length)
+    .getValues()
+    .map(row => entityRecord_(
+      row[0], row[1], row[2], row[3], row[4], row[5]
+    ));
 }
 
 function ensureEntityBillingSheets_(spreadsheet) {
@@ -314,7 +342,7 @@ function ensureEntityAccountingSheets_(spreadsheet) {
   });
 }
 
-function linkPrivateEntityToMasterMovements() {
+function linkPrivateEntityToMasterMovements_() {
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     try {
@@ -412,13 +440,17 @@ function getOrCreateEntitySystem_() {
     properties.setProperty(ENTITY_INDEX_PROPERTY_, indexSpreadsheet.getId());
   }
 
-  const sheets = indexSpreadsheet.getSheets();
-  if (sheets.length !== 1) {
-    throw new Error('Il file Index_Entita deve contenere un solo foglio.');
-  }
-  const indexSheet = sheets[0];
-  if (indexSheet.getName() !== 'Entita') {
-    indexSheet.setName('Entita');
+  let indexSheet = indexSpreadsheet.getSheetByName('Entita');
+  if (!indexSheet) {
+    const sheets = indexSpreadsheet.getSheets();
+    if (sheets.length === 0) {
+      indexSheet = indexSpreadsheet.insertSheet('Entita');
+    } else if (sheets[0].getLastRow() === 0) {
+      indexSheet = sheets[0];
+      indexSheet.setName('Entita');
+    } else {
+      throw new Error('Il file Index_Entita non contiene il foglio Entita.');
+    }
   }
   ensureEntityIndexHeaders_(indexSheet, rootFolder);
 

@@ -14,6 +14,7 @@ import type { DueRecurringInvoice, RecurringInvoiceRule } from '../domain/client
 import type { ExpenseDraft, IssuedExpense } from '../domain/expenses'
 import type { CompanyProfile } from '../stores/profileStore'
 import type { AttendanceInput, PayslipResult, WorkerProfile } from '../domain/payroll'
+import type { PermissionMap, RolePreset } from '../domain/permissions'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
   || 'https://script.google.com/macros/s/AKfycbzmqAJU81mMCeIFO0GJboYijh_mHQf_zY73MsBj-YrJwiAoYo97nMb0qkHYkT9ZPi0dIQ/exec'
@@ -31,6 +32,23 @@ export interface AccountingEntity {
   folderId: string
   structureSpreadsheetId: string
   spreadsheetId: string
+  rolePreset?: RolePreset
+  permissions?: PermissionMap
+}
+
+export interface AuthenticatedUser {
+  userId: string
+  username: string
+  fullName: string
+  email: string
+  taxCode: string
+}
+
+export interface GasLoginResponse {
+  token: string
+  expiresIn: number
+  setupRequired: boolean
+  user: AuthenticatedUser
 }
 
 export interface ChartOfAccount {
@@ -218,10 +236,25 @@ export function fetchChartOfAccounts(token: string, spreadsheetId: string) {
 }
 
 export function loginToGas(username: string, password: string) {
-  return requestGas<{ token: string; expiresIn: number; setupRequired: boolean }>({
+  return requestGas<GasLoginResponse>({
     action: 'login',
     username,
     password,
+  })
+}
+
+export function requestPasswordReset(identifier: string) {
+  return requestGas<{ requested: boolean }>({
+    action: 'requestPasswordReset',
+    identifier,
+  })
+}
+
+export function confirmPasswordReset(token: string, newPassword: string) {
+  return requestGas<{ reset: boolean }>({
+    action: 'confirmPasswordReset',
+    token,
+    newPassword,
   })
 }
 

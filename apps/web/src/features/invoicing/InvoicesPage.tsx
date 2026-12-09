@@ -20,6 +20,7 @@ import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useEntityStore } from '../../stores/entityStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
 import { useProfileStore } from '../../stores/profileStore'
+import { useHasPermission } from '../../hooks/useHasPermission'
 import { createInvoicePdf, downloadInvoicePdf } from './invoicePdf'
 import { buildFatturaPaXml, validateFatturaPaXml } from './fatturaPaXml'
 import { InvoiceForm } from './components/InvoiceForm'
@@ -105,6 +106,8 @@ function emptyCustomer(): InvoiceCustomer {
 }
 
 export function InvoicesPage({ year }: { year: number }) {
+  const canWriteInvoices = useHasPermission('invoicing.write')
+  const canIssueDeleteInvoices = useHasPermission('invoicing.issue_delete')
   const token = useGasSessionStore((state) => state.token)
   const clearToken = useGasSessionStore((state) => state.clearToken)
   const spreadsheetId = useEntityStore((state) => state.activeSpreadsheetId)
@@ -128,6 +131,7 @@ export function InvoicesPage({ year }: { year: number }) {
   const [customerScope, setCustomerScope] = useState('')
   const [customerQuery, setCustomerQuery] = useState('')
   const [page, setPage] = useState<'invoice' | 'archive' | 'customers' | 'credit-note' | 'recurring'>('archive')
+  const visiblePage = canWriteInvoices && (page !== 'credit-note' || canIssueDeleteInvoices) ? page : 'archive'
   const [customerDraft, setCustomerDraft] = useState<InvoiceCustomer | null>(null)
   const [selectedCustomerId, setSelectedCustomerId] = useState('')
   const [crmNoteDraft, setCrmNoteDraft] = useState('')
@@ -564,15 +568,17 @@ export function InvoicesPage({ year }: { year: number }) {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
         <div>
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Profilo Azienda / Partita IVA</p>
-          <h1 className="text-3xl font-semibold tracking-tight text-stone-950">{page === 'invoice' ? 'Nuova fattura' : page === 'customers' ? 'Lista clienti' : page === 'credit-note' ? 'Nuova nota di credito' : page === 'recurring' ? 'Fatturazione ricorrente' : 'Fatture emesse'}</h1>
+          <h1 className="text-3xl font-semibold tracking-tight text-stone-950">{visiblePage === 'invoice' ? 'Nuova fattura' : visiblePage === 'customers' ? 'Lista clienti' : visiblePage === 'credit-note' ? 'Nuova nota di credito' : visiblePage === 'recurring' ? 'Fatturazione ricorrente' : 'Fatture emesse'}</h1>
           <p className="mt-2 text-sm text-stone-600">Fatture numerate, anagrafica clienti e registrazione contabile per {year}.</p>
         </div>
         <div className="flex gap-2">
-          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'archive' ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('archive')}>Fatture</button>
-          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'invoice' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('invoice')}>Nuova fattura</button>
-          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'credit-note' ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('credit-note')}>Note di credito</button>
-          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'customers' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('customers')}>Clienti ({scopedCustomers.length})</button>
-          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${page === 'recurring' ? 'bg-emerald-900 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('recurring')}>Ricorrenze</button>
+          <button type="button" className={`min-h-10 px-4 text-sm font-medium ${visiblePage === 'archive' ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('archive')}>Fatture</button>
+          {canWriteInvoices && <>
+            <button type="button" className={`min-h-10 px-4 text-sm font-medium ${visiblePage === 'invoice' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('invoice')}>Nuova fattura</button>
+            {canIssueDeleteInvoices && <button type="button" className={`min-h-10 px-4 text-sm font-medium ${visiblePage === 'credit-note' ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('credit-note')}>Note di credito</button>}
+            <button type="button" className={`min-h-10 px-4 text-sm font-medium ${visiblePage === 'customers' ? 'bg-stone-950 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('customers')}>Clienti ({scopedCustomers.length})</button>
+            <button type="button" className={`min-h-10 px-4 text-sm font-medium ${visiblePage === 'recurring' ? 'bg-emerald-900 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setPage('recurring')}>Ricorrenze</button>
+          </>}
         </div>
       </div>
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Accedi a GAS dalla barra superiore per leggere ed emettere fatture e salvare i clienti.</p>}
@@ -581,12 +587,12 @@ export function InvoicesPage({ year }: { year: number }) {
           {message}
         </p>
       )}
-      {page === 'invoice' && (!company.ragioneSociale || !company.indirizzo || !company.partitaIva) && (
+      {visiblePage === 'invoice' && (!company.ragioneSociale || !company.indirizzo || !company.partitaIva) && (
         <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           I dati dell’emittente sono incompleti. <Link className="font-semibold underline" to="/impostazioni">Completa le Impostazioni</Link> prima di emettere.
         </p>
       )}
-      {page === 'invoice' && company.partitaIva && company.partitaIva.replace(/[^0-9]/g, '').length !== 11 && (
+      {visiblePage === 'invoice' && company.partitaIva && company.partitaIva.replace(/[^0-9]/g, '').length !== 11 && (
         <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Partita IVA emittente non valida: inserire 11 cifre nelle <Link className="font-semibold underline" to="/impostazioni">Impostazioni</Link> prima dell’emissione.
         </p>
@@ -594,13 +600,13 @@ export function InvoicesPage({ year }: { year: number }) {
       {loadError && <p className="mb-5 border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{loadError}</p>}
       {customerLoadError && <p className="mb-5 border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{customerLoadError}</p>}
 
-      {page === 'customers' ? (
+      {visiblePage === 'customers' ? (
         <section className="border border-stone-200 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 p-5">
             <label className="min-w-60 flex-1 text-sm text-stone-600">Ricerca clienti
               <input className={`${inputClass} mt-1`} type="search" placeholder="Nome, partita IVA, email…" value={customerQuery} onChange={(event) => setCustomerQuery(event.target.value)} />
             </label>
-            <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={() => { setCustomerDraft(emptyCustomer()); setCustomerError('') }}>Nuovo cliente</button>
+            {canWriteInvoices && <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={() => { setCustomerDraft(emptyCustomer()); setCustomerError('') }}>Nuovo cliente</button>}
             <p className="w-full text-xs text-stone-500">Mostrati {visibleCustomers.length} clienti su {scopedCustomers.length}</p>
           </div>
           <div className="overflow-x-auto">
@@ -617,7 +623,7 @@ export function InvoicesPage({ year }: { year: number }) {
                     <td className="px-5 py-4 text-right">
                       <div className="flex justify-end gap-3">
                         <button type="button" className="font-medium text-indigo-800 underline" onClick={() => { setSelectedCustomerId(customer.id || ''); setCrmNoteDraft(customer.crmNotes || ''); setCrmNoteError(''); setMessage('') }}>Scheda CRM</button>
-                        <button type="button" className="font-medium text-emerald-900 underline" onClick={() => { setCustomerDraft({ ...emptyCustomer(), ...customer }); setCustomerError('') }}>Modifica</button>
+                        {canWriteInvoices && <button type="button" className="font-medium text-emerald-900 underline" onClick={() => { setCustomerDraft({ ...emptyCustomer(), ...customer }); setCustomerError('') }}>Modifica</button>}
                       </div>
                     </td>
                   </tr>
@@ -642,7 +648,7 @@ export function InvoicesPage({ year }: { year: number }) {
             />
           )}
         </section>
-      ) : page === 'credit-note' ? (
+      ) : visiblePage === 'credit-note' ? (
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(350px,0.9fr)_minmax(0,1.1fr)]">
           <form onSubmit={(event) => void handleCreditNote(event)} className="space-y-5 border border-stone-200 bg-white p-5">
             <h2 className="text-lg font-semibold text-stone-950">Intestazione</h2>
@@ -700,11 +706,11 @@ export function InvoicesPage({ year }: { year: number }) {
             </section>
           </section>
         </div>
-      ) : page === 'recurring' ? (
+      ) : visiblePage === 'recurring' ? (
         token && spreadsheetId
           ? <RecurringInvoicesPanel token={token} spreadsheetId={spreadsheetId} customers={scopedCustomers} company={company} accounts={accountOptions} onSessionExpired={clearToken} />
           : <p className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Accedi a GAS e seleziona un’entità aziendale per gestire le ricorrenze.</p>
-      ) : page === 'invoice' ? (
+      ) : visiblePage === 'invoice' ? (
         <InvoiceForm
           draft={effectiveDraft}
           setDraft={setDraft}
@@ -716,18 +722,19 @@ export function InvoicesPage({ year }: { year: number }) {
           errors={errors}
           message={message}
           saving={saving}
-          canIssue={Boolean(token && company.ragioneSociale && company.partitaIva)}
+          canIssue={Boolean(token && canIssueDeleteInvoices && company.ragioneSociale && company.partitaIva)}
           onSubmit={(event) => { void handleSubmit(event) }}
           onAddCustomer={() => { setCustomerDraft(emptyCustomer()); setCustomerError('') }}
         />
       ) : null}
 
-      <div hidden={page !== 'archive'}>
+      <div hidden={visiblePage !== 'archive'}>
         <InvoiceList
           invoices={visibleInvoices}
           year={year}
           archivingInvoiceId={archivingInvoiceId}
           canExport={Boolean(token && spreadsheetId)}
+          canWrite={canWriteInvoices}
           onNewInvoice={() => setPage('invoice')}
           onExport={() => setInvoiceExportOpen(true)}
           onPdf={handlePdf}
@@ -748,7 +755,7 @@ export function InvoicesPage({ year }: { year: number }) {
         />
       )}
 
-      {paymentInvoice && <InvoicePaymentsModal
+      {paymentInvoice && canWriteInvoices && <InvoicePaymentsModal
         key={`${paymentInvoice.id}:${getInvoiceRemainingAmount(paymentInvoice)}`}
         documentLabel={paymentInvoice.documentType}
         documentNumber={paymentInvoice.numero}
@@ -780,7 +787,7 @@ export function InvoicesPage({ year }: { year: number }) {
         onRegister={(payment) => { void handleInvoicePayment(payment) }}
       />}
 
-      {customerDraft && (
+      {customerDraft && canWriteInvoices && (
         <div className="fixed inset-0 z-30 grid place-items-center overflow-y-auto bg-slate-950/60 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerDraft(null) }}>
           <form onSubmit={(event) => void handleSaveCustomer(event)} className="my-auto max-h-[90vh] w-full max-w-3xl overflow-y-auto bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title">
             <div className="mb-5 flex items-center justify-between">

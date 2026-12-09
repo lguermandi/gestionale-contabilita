@@ -11,6 +11,7 @@ interface InvoiceListProps {
   onNewInvoice: () => void
   onExport: () => void
   canExport: boolean
+  canWrite: boolean
   onPdf: (invoice: IssuedInvoice) => void
   onXml: (invoice: IssuedInvoice) => void
   onArchive: (invoice: IssuedInvoice) => void
@@ -28,6 +29,7 @@ export function InvoiceList({
   onXml,
   onArchive,
   onPayments,
+  canWrite,
 }: InvoiceListProps) {
   const [query, setQuery] = useState('')
   const [customerQuery, setCustomerQuery] = useState('')
@@ -103,7 +105,7 @@ export function InvoiceList({
         </label>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="min-h-10 border border-emerald-800 px-4 text-sm font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-50" onClick={onExport} disabled={!canExport}>Esporta ZIP</button>
-          <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={onNewInvoice}>Nuova fattura</button>
+          {canWrite && <button type="button" className="min-h-10 bg-stone-950 px-4 text-sm font-medium text-white hover:bg-emerald-900" onClick={onNewInvoice}>Nuova fattura</button>}
         </div>
         <div className="grid w-full gap-3 md:grid-cols-4">
           <label className="text-sm text-stone-600">Cliente
@@ -154,10 +156,10 @@ export function InvoiceList({
                   <td className="px-4 py-4">{invoice.pagamento?.scadenza ? new Date(`${invoice.pagamento.scadenza}T00:00:00`).toLocaleDateString('it-IT') : '—'}</td>
                   <td className="px-4 py-4 text-right">
                     <div className="flex justify-end gap-3">
-                      <button className="font-medium text-indigo-700 underline" type="button" onClick={() => onPayments(invoice)}>Pagamenti</button>
+                      {canWrite && <button className="font-medium text-indigo-700 underline" type="button" onClick={() => onPayments(invoice)}>Pagamenti</button>}
                       <button className="font-medium text-emerald-900 underline" type="button" onClick={() => onPdf(invoice)}>PDF</button>
-                      <button className="font-medium text-indigo-700 underline" type="button" disabled={archivingInvoiceId === invoice.id} onClick={() => onXml(invoice)}>{archivingInvoiceId === invoice.id ? 'Archiviazione…' : 'XML su Drive'}</button>
-                      <button className="font-medium text-stone-700 underline" type="button" disabled={archivingInvoiceId === invoice.id} onClick={() => onArchive(invoice)}>{archivingInvoiceId === invoice.id ? 'Archiviazione…' : invoice.archivio ? 'Aggiorna Drive' : 'Archivia'}</button>
+                      {canWrite && <button className="font-medium text-indigo-700 underline" type="button" disabled={archivingInvoiceId === invoice.id} onClick={() => onXml(invoice)}>{archivingInvoiceId === invoice.id ? 'Archiviazione…' : 'XML su Drive'}</button>}
+                      {canWrite && <button className="font-medium text-stone-700 underline" type="button" disabled={archivingInvoiceId === invoice.id} onClick={() => onArchive(invoice)}>{archivingInvoiceId === invoice.id ? 'Archiviazione…' : invoice.archivio ? 'Aggiorna Drive' : 'Archivia'}</button>}
                       {invoice.archivio?.folderUrl && <a className="font-medium text-stone-600 underline" href={invoice.archivio.folderUrl} target="_blank" rel="noreferrer">Drive</a>}
                     </div>
                   </td>

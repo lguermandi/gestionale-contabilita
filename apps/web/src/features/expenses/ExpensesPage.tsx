@@ -10,6 +10,7 @@ import { useGasSessionStore } from '../../stores/gasSessionStore'
 import { useEntityStore } from '../../stores/entityStore'
 import { useLedgerStore } from '../../stores/ledgerStore'
 import { useProfileStore } from '../../stores/profileStore'
+import { useHasPermission } from '../../hooks/useHasPermission'
 import { parseFatturaPaXml } from './fatturaPaImport'
 import { InvoicePaymentsModal, type DocumentPaymentInput } from '../invoicing/components/InvoicePaymentsModal'
 
@@ -77,6 +78,7 @@ function fileAsBase64(file: File): Promise<ExpenseAttachmentDraft> {
 }
 
 export function ExpensesPage({ year }: { year: number }) {
+  const canWriteExpenses = useHasPermission('expenses.write')
   const token = useGasSessionStore((state) => state.token)
   const clearToken = useGasSessionStore((state) => state.clearToken)
   const spreadsheetId = useEntityStore((state) => state.activeSpreadsheetId)
@@ -88,6 +90,7 @@ export function ExpensesPage({ year }: { year: number }) {
   const [view, setView] = useState<'new' | 'archive' | 'suppliers'>(() => (
     searchParams.get('documentId') ? 'archive' : 'new'
   ))
+  const visibleView = canWriteExpenses ? view : 'archive'
   const [draft, setDraft] = useState(() => newExpense(profile.conti))
   const [expenses, setExpenses] = useState<IssuedExpense[]>([])
   const [expenseScope, setExpenseScope] = useState('')
@@ -419,22 +422,24 @@ export function ExpensesPage({ year }: { year: number }) {
   return (
     <section className="mx-auto w-full max-w-7xl px-5 py-8 md:px-8">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
-        <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Profilo Azienda / Partita IVA</p><h1 className="text-3xl font-semibold tracking-tight text-stone-950">{view === 'new' ? 'Carica fattura ricevuta' : view === 'archive' ? 'Archivio spese' : 'Lista fornitori'}</h1><p className="mt-2 text-sm text-stone-600">Registra documenti ricevuti e allegati nell’esercizio {year}.</p></div>
+        <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Profilo Azienda / Partita IVA</p><h1 className="text-3xl font-semibold tracking-tight text-stone-950">{visibleView === 'new' ? 'Carica fattura ricevuta' : visibleView === 'archive' ? 'Archivio spese' : 'Lista fornitori'}</h1><p className="mt-2 text-sm text-stone-600">Registra documenti ricevuti e allegati nell’esercizio {year}.</p></div>
         <div className="flex flex-wrap gap-2">
-          {([['new', 'Carica fattura ricevuta'], ['archive', 'Archivio spese'], ['suppliers', `Fornitori (${visibleSuppliers.length})`]] as const).map(([key, label]) => <button key={key} type="button" className={`min-h-10 px-4 text-sm font-medium ${view === key ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setView(key)}>{label}</button>)}
+          {(canWriteExpenses
+            ? [['new', 'Carica fattura ricevuta'], ['archive', 'Archivio spese'], ['suppliers', `Fornitori (${visibleSuppliers.length})`]] as const
+            : [['archive', 'Archivio spese']] as const).map(([key, label]) => <button key={key} type="button" className={`min-h-10 px-4 text-sm font-medium ${visibleView === key ? 'bg-indigo-600 text-white' : 'border border-stone-300 bg-white text-stone-700'}`} onClick={() => setView(key)}>{label}</button>)}
         </div>
       </div>
       {!token && <p className="mb-5 border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Accedi a GAS dalla barra superiore per gestire spese e fornitori.</p>}
       {error && <p className="mb-5 border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{error}</p>}
       {savedMessage && <p className="mb-5 border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">{savedMessage}</p>}
 
-      {view === 'archive' ? (
+      {visibleView === 'archive' ? (
         <section className="border border-stone-200 bg-white">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 p-5"><label className="min-w-60 flex-1 text-sm text-stone-600">Ricerca spese<input className={`${inputClass} mt-1`} type="search" placeholder="Fornitore, numero o oggetto…" value={search} onChange={(event) => setSearch(event.target.value)} /></label><span className="text-xs text-stone-500">{filteredExpenses.length} documenti · {year}</span></div>
           <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-100 text-xs uppercase text-stone-500"><tr><th className="px-5 py-3">Fornitore</th><th className="px-5 py-3">Documento / oggetto</th><th className="px-5 py-3">Data</th><th className="px-5 py-3 text-right">Importo</th><th className="px-5 py-3">Stato</th><th className="px-5 py-3">Allegato</th><th className="px-5 py-3"><span className="sr-only">Azioni</span></th></tr></thead><tbody className="divide-y divide-stone-100">
             {filteredExpenses.map((expense) => {
               const status = getExpensePaymentStatus(expense)
-              return <tr key={expense.id}><td className="px-5 py-4 font-medium">{expense.fornitore.ragioneSociale}</td><td className="px-5 py-4"><span className="block text-xs capitalize text-stone-500">{expense.tipo} · {expense.tipoDocumento || 'TD01'}</span>{[expense.numeroDocumento, expense.descrizione].filter(Boolean).join(' · ')}</td><td className="px-5 py-4">{new Date(`${expense.data}T00:00:00`).toLocaleDateString('it-IT')}</td><td className="px-5 py-4 text-right tabular-nums">{euro.format(expense.totale)}</td><td className="px-5 py-4"><span className={`px-2 py-1 text-xs ${status === 'Saldata' ? 'bg-emerald-100 text-emerald-900' : status === 'Scaduta' ? 'bg-rose-100 text-rose-900' : status === 'Parziale' ? 'bg-indigo-100 text-indigo-900' : status === 'Nota di credito' ? 'bg-slate-100 text-slate-700' : 'bg-amber-100 text-amber-900'}`}>{status}</span></td><td className="px-5 py-4">{expense.allegatoSalvato ? <a className="text-emerald-900 underline" href={expense.allegatoSalvato.url} target="_blank" rel="noreferrer">{expense.allegatoSalvato.nome}</a> : '—'}</td><td className="px-5 py-4 text-right"><button type="button" className="font-medium text-indigo-700 underline" onClick={() => { setPaymentError(''); setPaymentExpenseId(expense.id) }}>Pagamenti</button></td></tr>
+              return <tr key={expense.id}><td className="px-5 py-4 font-medium">{expense.fornitore.ragioneSociale}</td><td className="px-5 py-4"><span className="block text-xs capitalize text-stone-500">{expense.tipo} · {expense.tipoDocumento || 'TD01'}</span>{[expense.numeroDocumento, expense.descrizione].filter(Boolean).join(' · ')}</td><td className="px-5 py-4">{new Date(`${expense.data}T00:00:00`).toLocaleDateString('it-IT')}</td><td className="px-5 py-4 text-right tabular-nums">{euro.format(expense.totale)}</td><td className="px-5 py-4"><span className={`px-2 py-1 text-xs ${status === 'Saldata' ? 'bg-emerald-100 text-emerald-900' : status === 'Scaduta' ? 'bg-rose-100 text-rose-900' : status === 'Parziale' ? 'bg-indigo-100 text-indigo-900' : status === 'Nota di credito' ? 'bg-slate-100 text-stone-700' : 'bg-amber-100 text-amber-900'}`}>{status}</span></td><td className="px-5 py-4">{expense.allegatoSalvato ? <a className="text-emerald-900 underline" href={expense.allegatoSalvato.url} target="_blank" rel="noreferrer">{expense.allegatoSalvato.nome}</a> : '—'}</td><td className="px-5 py-4 text-right">{canWriteExpenses && <button type="button" className="font-medium text-indigo-700 underline" onClick={() => { setPaymentError(''); setPaymentExpenseId(expense.id) }}>Pagamenti</button>}</td></tr>
             })}
             {!filteredExpenses.length && <tr><td className="px-5 py-8 text-center text-stone-500" colSpan={7}>Nessuna spesa registrata per questo esercizio.</td></tr>}
           </tbody></table></div>
@@ -518,7 +523,7 @@ export function ExpensesPage({ year }: { year: number }) {
         </form>
       )}
 
-      {paymentExpense && <InvoicePaymentsModal
+      {paymentExpense && canWriteExpenses && <InvoicePaymentsModal
         key={`${paymentExpense.id}:${Math.max(0, Math.round((paymentExpense.totale - getExpensePaidAmount(paymentExpense)) * 100))}`}
         documentLabel={paymentExpense.tipoDocumento || 'Fattura'}
         documentNumber={paymentExpense.numeroDocumento}

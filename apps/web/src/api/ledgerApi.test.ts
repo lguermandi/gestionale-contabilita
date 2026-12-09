@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { archiveInvoice, confirmRecurringInvoiceDraft, createAccountingEntity, deleteAccountingModuleRecord, deleteRecurringInvoiceDraft, deleteRecurringInvoiceRule, fetchAccountingAuditLog, fetchAccountingClosureRecords, fetchAccountingLockConfig, fetchAccountingModuleRecords, fetchAllExpenses, fetchAllInvoices, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, fetchDueRecurringInvoices, fetchEntities, fetchExpenses, fetchInvoiceExportPage, fetchInvoices, fetchRecurringInvoiceDrafts, fetchRecurringInvoiceRules, fetchSuppliers, fetchTransactionHistory, fetchTransactions, getWorkspaceSetupStatus, initializeWorkspace, issueCreditNote, issueExpense, issueInvoice, loginToGas, logoutFromGas, registerDocumentPayment, runRecurringInvoices, saveAccountingClosureRecord, saveAccountingLockConfig, saveAccountingModuleRecord, saveCustomer, saveRecurringInvoiceRule, saveSupplier, saveTransaction } from './ledgerApi'
+import { archiveInvoice, confirmPasswordReset, confirmRecurringInvoiceDraft, createAccountingEntity, deleteAccountingModuleRecord, deleteRecurringInvoiceDraft, deleteRecurringInvoiceRule, fetchAccountingAuditLog, fetchAccountingClosureRecords, fetchAccountingLockConfig, fetchAccountingModuleRecords, fetchAllExpenses, fetchAllInvoices, fetchChartOfAccounts, fetchCreditNotes, fetchCustomers, fetchDueRecurringInvoices, fetchEntities, fetchExpenses, fetchInvoiceExportPage, fetchInvoices, fetchRecurringInvoiceDrafts, fetchRecurringInvoiceRules, fetchSuppliers, fetchTransactionHistory, fetchTransactions, getWorkspaceSetupStatus, initializeWorkspace, issueCreditNote, issueExpense, issueInvoice, loginToGas, logoutFromGas, registerDocumentPayment, requestPasswordReset, runRecurringInvoices, saveAccountingClosureRecord, saveAccountingLockConfig, saveAccountingModuleRecord, saveCustomer, saveRecurringInvoiceRule, saveSupplier, saveTransaction } from './ledgerApi'
 import type { LedgerTransaction } from '../domain/accounting'
 import type { RecurringInvoiceRule } from '../domain/clientBilling'
 import type { CreditNoteDraft, InvoiceCustomer, InvoiceDraft } from '../domain/invoicing'
@@ -398,5 +398,38 @@ describe('client API GAS', () => {
     ))
 
     await expect(loginToGas('utente', 'password')).rejects.toThrow('SESSION_EXPIRED')
+  })
+
+  it('collega login, richiesta reset neutra e conferma reset alle azioni GAS corrette', async () => {
+    const user = {
+      userId: 'user-1',
+      username: 'mario',
+      fullName: 'Mario Rossi',
+      email: 'mario@example.it',
+      taxCode: 'RSSMRA80A01H501U',
+    }
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as { action?: string }
+      const data = payload.action === 'login'
+        ? { token: 'sessione', expiresIn: 3600, setupRequired: false, user }
+        : payload.action === 'confirmPasswordReset'
+          ? { reset: true }
+          : { requested: true }
+      return new Response(JSON.stringify({ status: 200, data }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(loginToGas('mario@example.it', 'Password!123')).resolves.toMatchObject({ user })
+    await expect(requestPasswordReset('mario@example.it')).resolves.toEqual({ requested: true })
+    await expect(confirmPasswordReset('token-di-reset', 'NuovaPassword!123')).resolves.toEqual({ reset: true })
+
+    const payloads = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)
+    expect(payloads).toEqual([
+      { action: 'login', username: 'mario@example.it', password: 'Password!123' },
+      { action: 'requestPasswordReset', identifier: 'mario@example.it' },
+      { action: 'confirmPasswordReset', token: 'token-di-reset', newPassword: 'NuovaPassword!123' },
+    ])
   })
 })

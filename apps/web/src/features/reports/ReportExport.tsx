@@ -2,6 +2,7 @@ import { useState, type RefObject } from 'react'
 import html2canvas from 'html2canvas'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
+import { useHasPermission } from '../../hooks/useHasPermission'
 
 export interface ReportExportData {
   title: string
@@ -16,6 +17,7 @@ export function ReportExportActions({
   data: ReportExportData
   reportRef: RefObject<HTMLDivElement | null>
 }) {
+  const canExport = useHasPermission('reports.export')
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
 
@@ -36,6 +38,8 @@ export function ReportExportActions({
       setExporting(false)
     }
   }
+
+  if (!canExport) return null
 
   return (
     <div>

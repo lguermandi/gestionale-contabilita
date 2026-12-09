@@ -272,7 +272,7 @@ function runDailyPrivateAccountingAudit() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return { sent: false, skipped: true };
   try {
-    const privateEntities = getEntities().filter(entity => entity.tipologia === 'Privato');
+    const privateEntities = getAllEntityRecords_().filter(entity => entity.tipologia === 'Privato');
     const auditResults = [];
     privateEntities.forEach(entity => {
       if (!entity.movementsSpreadsheetId) {

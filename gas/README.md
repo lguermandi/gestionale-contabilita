@@ -231,10 +231,14 @@ dopo la lettura e l'aggiornamento riusciti. Gli errori vengono registrati e
 rilanciati; la nuova copia viene eliminata in caso di errore.
 
 Per saltare il controllo delle modifiche, richiama
-`aggiornaDatiDaExcel({ force: true })`. `cleanupOldBg2026TempFiles` elimina
-definitivamente le conversioni `Temp_Bilancio_Convertito` più vecchie di 24 ore,
-sia quelle ancora in Drive sia quelle nel cestino. La copia registrata come
-cache corrente e i file con un marker di un altro strumento vengono preservati.
+`aggiornaDatiDaExcel({ force: true })`. Le conversioni sono create nella
+sottocartella `Temporanei ETL BG2026` dentro `fascicoli di bilancio`; la
+funzione la crea se non esiste. La cache corrente già esistente viene spostata
+in questa cartella al successivo aggiornamento o controllo.
+`cleanupOldBg2026TempFiles` sposta nella stessa cartella le copie ETL attive
+recenti ed elimina definitivamente quelle gestite da questo ETL più vecchie di
+24 ore, sia ancora in Drive sia nel cestino. La copia registrata come cache
+corrente e i file con un marker di un altro strumento vengono preservati.
 Per eseguire la pulizia automaticamente, installa un trigger giornaliero per
 questa funzione dalla sezione **Trigger** dell'editor Apps Script; altrimenti
 eseguila manualmente.

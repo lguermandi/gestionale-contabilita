@@ -121,33 +121,50 @@ function getBg2026Cache_(fileId) {
 }
 
 function cleanupOldBg2026TempFiles() {
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  const query = "name = '" + ETL_TEMP_FILE_NAME
-    + "' and mimeType = '" + ETL_TEMP_MIME_TYPE
-    + "' and trashed = true";
-  let pageToken;
-  let deletedCount = 0;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
 
-  do {
-    const response = Drive.Files.list({
-      q: query,
-      fields: 'nextPageToken,files(id,trashedTime,appProperties)',
-      pageSize: 1000,
-      pageToken: pageToken
-    });
-    const files = response.files || [];
-    files.forEach(function (file) {
-      const appProperties = file.appProperties || {};
-      const hasOtherMarker = Object.keys(appProperties).length > 0
-        && appProperties[ETL_TEMP_MARKER_KEY] !== ETL_TEMP_MARKER_VALUE;
-      const trashedTime = file.trashedTime && Date.parse(file.trashedTime);
-      if (!hasOtherMarker && trashedTime && trashedTime < cutoff) {
-        Drive.Files.delete(file.id);
-        deletedCount++;
-      }
-    });
-    pageToken = response.nextPageToken;
-  } while (pageToken);
+  try {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const baseQuery = "name = '" + ETL_TEMP_FILE_NAME
+      + "' and mimeType = '" + ETL_TEMP_MIME_TYPE + "'";
+    const currentTempFileId = PropertiesService.getScriptProperties()
+      .getProperty(ETL_TEMP_FILE_ID_PROPERTY) || '';
+    const searches = [
+      { trashed: true, timestampField: 'trashedTime' },
+      { trashed: false, timestampField: 'createdTime' }
+    ];
+    let deletedCount = 0;
 
-  return deletedCount;
+    searches.forEach(function (search) {
+      let pageToken;
+      do {
+        const response = Drive.Files.list({
+          q: baseQuery + ' and trashed = ' + search.trashed,
+          fields: 'nextPageToken,files(id,createdTime,trashedTime,appProperties)',
+          pageSize: 1000,
+          pageToken: pageToken
+        });
+        const files = response.files || [];
+        files.forEach(function (file) {
+          if (file.id === currentTempFileId) return;
+
+          const appProperties = file.appProperties || {};
+          const hasOtherMarker = Object.keys(appProperties).length > 0
+            && appProperties[ETL_TEMP_MARKER_KEY] !== ETL_TEMP_MARKER_VALUE;
+          const timestamp = file[search.timestampField]
+            && Date.parse(file[search.timestampField]);
+          if (!hasOtherMarker && timestamp && timestamp < cutoff) {
+            Drive.Files.delete(file.id);
+            deletedCount++;
+          }
+        });
+        pageToken = response.nextPageToken;
+      } while (pageToken);
+    });
+
+    return deletedCount;
+  } finally {
+    lock.releaseLock();
+  }
 }

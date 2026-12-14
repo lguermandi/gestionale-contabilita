@@ -165,29 +165,52 @@ test('removes a failed conversion and does not advance the successful-import fin
   assert.equal(fixture.properties.ETL_BG2026_SOURCE_FINGERPRINT, undefined)
 })
 
-test('permanently deletes old dedicated temporary sheets and ignores unrelated files', () => {
+test('permanently deletes old temporary sheets in Drive and trash but preserves active and unrelated files', () => {
   const fixture = createFixture()
-  const old = {
-    id: 'old-temp',
+  fixture.properties.ETL_BG2026_TEMP_FILE_ID = 'current-temp'
+  const oldTrashed = {
+    id: 'old-trashed-temp',
     trashedTime: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
   }
-  const recent = {
-    id: 'recent-temp',
+  const recentTrashed = {
+    id: 'recent-trashed-temp',
     trashedTime: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
   }
-  const unrelated = {
-    id: 'unrelated',
+  const unrelatedTrashed = {
+    id: 'unrelated-trashed',
     trashedTime: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(),
     appProperties: { managedBy: 'another-tool' }
   }
-  let query
+  const oldActive = {
+    id: 'old-active-temp',
+    createdTime: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+  }
+  const recentActive = {
+    id: 'recent-active-temp',
+    createdTime: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+  }
+  const currentActive = {
+    id: 'current-temp',
+    createdTime: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString()
+  }
+  const unrelatedActive = {
+    id: 'unrelated-active',
+    createdTime: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(),
+    appProperties: { managedBy: 'another-tool' }
+  }
+  const queries = []
   fixture.context.Drive.Files.list = (params) => {
-    query = params.q
-    return { files: [old, recent, unrelated] }
+    queries.push(params.q)
+    return {
+      files: params.q.endsWith('trashed = true')
+        ? [oldTrashed, recentTrashed, unrelatedTrashed]
+        : [oldActive, recentActive, currentActive, unrelatedActive]
+    }
   }
 
-  assert.equal(fixture.context.cleanupOldBg2026TempFiles(), 1)
-  assert.deepEqual(fixture.deletedIds, ['old-temp'])
-  assert.match(query, /name = 'Temp_Bilancio_Convertito'/)
-  assert.match(query, /mimeType = 'application\/vnd\.google-apps\.spreadsheet'/)
+  assert.equal(fixture.context.cleanupOldBg2026TempFiles(), 2)
+  assert.deepEqual(fixture.deletedIds, ['old-trashed-temp', 'old-active-temp'])
+  assert.equal(queries.length, 2)
+  assert.ok(queries.every((query) => query.includes("name = 'Temp_Bilancio_Convertito'")))
+  assert.ok(queries.every((query) => query.includes("mimeType = 'application/vnd.google-apps.spreadsheet'")))
 })

@@ -231,10 +231,13 @@ dopo la lettura e l'aggiornamento riusciti. Gli errori vengono registrati e
 rilanciati; la nuova copia viene eliminata in caso di errore.
 
 Per saltare il controllo delle modifiche, richiama
-`aggiornaDatiDaExcel({ force: true })`. Per eliminare dal cestino le conversioni
-temporanee `Temp_Bilancio_Convertito` più vecchie di 24 ore, esegui
-`cleanupOldBg2026TempFiles` manualmente o installa per essa un trigger
-giornaliero.
+`aggiornaDatiDaExcel({ force: true })`. `cleanupOldBg2026TempFiles` elimina
+definitivamente le conversioni `Temp_Bilancio_Convertito` più vecchie di 24 ore,
+sia quelle ancora in Drive sia quelle nel cestino. La copia registrata come
+cache corrente e i file con un marker di un altro strumento vengono preservati.
+Per eseguire la pulizia automaticamente, installa un trigger giornaliero per
+questa funzione dalla sezione **Trigger** dell'editor Apps Script; altrimenti
+eseguila manualmente.
 
 I fogli annuali esistenti restano l'entità privata; le registrazioni aziendali
 sono salvate in fogli separati `AZIENDA_<anno>`, creati al primo inserimento.

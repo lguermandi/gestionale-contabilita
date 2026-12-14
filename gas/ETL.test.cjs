@@ -67,7 +67,7 @@ function createFixture(options = {}) {
           }
           return { id }
         },
-        delete: (id) => {
+        remove: (id) => {
           deletedIds.push(id)
           files.delete(id)
         },

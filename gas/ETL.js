@@ -60,7 +60,7 @@ function aggiornaDatiDaExcel(options) {
     SpreadsheetApp.flush();
 
     if (oldTempFileId && oldTempFileId !== newTempFileId && cache.exists) {
-      Drive.Files.delete(oldTempFileId);
+      Drive.Files.remove(oldTempFileId);
     }
 
     properties.setProperties({
@@ -72,7 +72,7 @@ function aggiornaDatiDaExcel(options) {
   } catch (error) {
     if (newTempFileId) {
       try {
-        Drive.Files.delete(newTempFileId);
+        Drive.Files.remove(newTempFileId);
       } catch (cleanupError) {
         console.error('Impossibile eliminare la copia temporanea dopo l\'errore ETL: ' + cleanupError);
       }
@@ -155,7 +155,7 @@ function cleanupOldBg2026TempFiles() {
           const timestamp = file[search.timestampField]
             && Date.parse(file[search.timestampField]);
           if (!hasOtherMarker && timestamp && timestamp < cutoff) {
-            Drive.Files.delete(file.id);
+            Drive.Files.remove(file.id);
             deletedCount++;
           }
         });
